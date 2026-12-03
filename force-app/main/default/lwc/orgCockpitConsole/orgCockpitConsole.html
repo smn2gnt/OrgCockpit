@@ -180,6 +180,35 @@
                 </div>
             </template>
 
+            <!-- Proactive Telemetry Alert Bar -->
+            <template lwc:if={hasTelemetryAlerts}>
+                <div class={telemetryAlertBannerClass} role="status">
+                    <div class="telemetry-alert-text">
+                        <span class="telemetry-alert-pill">{telemetryAlertCount} ALERT</span>
+                        <strong>{latestTelemetryAlert.title}:</strong>
+                        <span>{latestTelemetryAlert.message}</span>
+                    </div>
+                    <div class="telemetry-alert-actions">
+                        <button
+                            type="button"
+                            class="telemetry-alert-btn"
+                            data-action="open-telemetry-alert"
+                            onclick={handleOpenLatestTelemetryAlert}
+                        >
+                            {telemetryAlertOpenLabel}
+                        </button>
+                        <button
+                            type="button"
+                            class="telemetry-dismiss-btn"
+                            data-action="dismiss-telemetry-alerts"
+                            onclick={handleDismissAllTelemetryAlerts}
+                        >
+                            Dismiss All
+                        </button>
+                    </div>
+                </div>
+            </template>
+
             <!-- Hidden Visualforce REST & Tooling API Bridge -->
             <iframe src={bridgeUrl} class="bridge-iframe" title="OrgCockpit Bridge" onload={handleBridgeIframeLoad}>
             </iframe>
@@ -193,6 +222,7 @@
                     is-dark-mode={isDarkMode}
                     is-in-utility-bar={isInUtilityBar}
                     is-utility-expanded={isUtilityExpanded}
+                    is-console-navigation={isConsoleNavigation}
                     all-objects-list={allObjectsList}
                     key-prefix-map={keyPrefixToObjectMap}
                     saved-queries={paletteSavedQueries}
@@ -421,11 +451,15 @@
                     bridge-ready={bridgeReady}
                     read-only-mode={isSafeMode}
                     is-production={isProductionOrg}
+                    is-console-navigation={isConsoleNavigation}
                     rest-request-fn={boundRestRequest}
                     get-object-describe-fn={boundGetObjectDescribe}
                     resolve-object-name-fn={boundResolveObjectName}
                     confirm-write-fn={boundConfirmWrite}
+                    get-console-tabs-fn={boundGetConsoleRecordTabs}
                     onrecordselected={handleRecordSelectedFromInspector}
+                    onrecordsmodified={handleRecordsModified}
+                    onopensubtab={handleOpenConsoleSubtab}
                     onopenquery={handleOpenQueryEvent}
                 ></c-sf-record-inspector>
             </div>
@@ -436,12 +470,15 @@
                     bridge-ready={bridgeReady}
                     read-only-mode={isSafeMode}
                     is-production={isProductionOrg}
+                    is-console-navigation={isConsoleNavigation}
                     all-objects-list={allObjectsList}
                     org-info={orgInfo}
                     rest-request-fn={boundRestRequest}
                     get-object-describe-fn={boundGetObjectDescribe}
                     confirm-write-fn={boundConfirmWrite}
                     oninspectrecord={handleInspectRecordEvent}
+                    onrecordsmodified={handleRecordsModified}
+                    onopensubtab={handleOpenConsoleSubtab}
                     onsendtoimport={handleSendToImportEvent}
                     onqueriesupdated={handleQueriesUpdated}
                 ></c-sf-soql-workspace>
@@ -454,12 +491,14 @@
                     is-active-tab={isTabImport}
                     read-only-mode={isSafeMode}
                     is-production={isProductionOrg}
+                    active-record-id={activeRecordId}
                     all-objects-list={allObjectsList}
                     key-prefix-map={keyPrefixToObjectMap}
                     rest-request-fn={boundRestRequest}
                     get-object-describe-fn={boundGetObjectDescribe}
                     confirm-write-fn={boundConfirmWrite}
                     oninspectrecord={handleInspectRecordEvent}
+                    onrecordsmodified={handleRecordsModified}
                 ></c-sf-data-import>
             </div>
 
@@ -520,6 +559,14 @@
                                     label="Paste Log"
                                     icon-name="utility:paste"
                                     onclick={handleToggleLogPasteDrawer}
+                                >
+                                </lightning-button>
+                                <lightning-button
+                                    label={exceptionWatchToggleLabel}
+                                    variant={exceptionWatchToggleVariant}
+                                    icon-name="utility:notification"
+                                    data-action="toggle-exception-watch"
+                                    onclick={handleToggleExceptionLogWatch}
                                 >
                                 </lightning-button>
                                 <template lwc:if={traceFlagStatusMessage}>
@@ -683,6 +730,7 @@
                     oninspectrecord={handleInspectRecordEvent}
                     onopenmetadata={handleOpenMetadataFromEvents}
                     onstreamstatuschange={handleEventStreamStatusChange}
+                    onstreamerror={handleStreamErrorTelemetry}
                 ></c-sf-event-streamer>
             </div>
 
@@ -698,6 +746,7 @@
                     oninspectrecord={handleInspectRecordEvent}
                     onopenquery={handleOpenQueryEvent}
                     onhealthstatuschange={handleOrgHealthStatusChange}
+                    onwatchedjobfailed={handleWatchedJobFailedTelemetry}
                 ></c-sf-org-health>
             </div>
         </template>

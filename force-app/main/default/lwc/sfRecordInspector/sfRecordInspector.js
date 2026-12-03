@@ -1,5 +1,6 @@
 import { LightningElement, api, track, wire } from 'lwc';
 import { NavigationMixin } from 'lightning/navigation';
+import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import { getRecord, updateRecord } from 'lightning/uiRecordApi';
 import {
@@ -12,6 +13,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
+import { computeRecordFieldDiff, selectDefaultDiffPair } from './recordDiffHelper';
 
 function escapeSoqlLike(value) {
     return String(value || '')
@@ -34,10 +36,12 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     @api bridgeReady = false;
     @api readOnlyMode = false;
     @api isProduction = false;
+    @api isConsoleNavigation = false;
     @api restRequestFn;
     @api getObjectDescribeFn;
     @api resolveObjectNameFn;
     @api confirmWriteFn;
+    @api getConsoleTabsFn;
 
     @track inspectRecordIdInput = '';
     @track inspectedRecordId = '';
@@ -59,9 +63,27 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     @track recordFinderTerm = '';
     @track recordFinderResults = [];
 
+    // Console Tabs Diff Workbench state
+    @track isDiffPanelOpen = false;
+    @track isLoadingDiff = false;
+    @track diffError = '';
+    @track consoleRecordTabs = [];
+    @track diffLeftRecordId = '';
+    @track diffRightRecordId = '';
+    @track diffLeftMeta = null;
+    @track diffRightMeta = null;
+    @track diffRows = [];
+    @track diffSummary = { totalFields: 0, changedCount: 0, sameCount: 0, onlyACount: 0, onlyBCount: 0 };
+    @track diffChangesOnly = true;
+    @track diffCustomOnly = false;
+    @track diffHideBothNull = true;
+    @track diffSearchTerm = '';
+
     wiredUiRecordData = null;
     _recordInspectionSeq = 0;
     _filteredFieldsCache = null;
+    _diffSeq = 0;
+    _filteredDiffCache = null;
 
     @wire(getRecord, { recordId: '$inspectedRecordId', layoutTypes: ['Full'], modes: ['View'] })
     wiredInspectedRecordHandler({ data }) {
@@ -487,6 +509,17 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                 });
             }
 
+            this.dispatchEvent(new RefreshEvent());
+            this.dispatchEvent(
+                new CustomEvent('recordsmodified', {
+                    detail: {
+                        recordIds: [inspectedRecordId],
+                        objectName: inspectedObjectName,
+                        action: 'update',
+                        source: 'inspector'
+                    }
+                })
+            );
             this.showToast(
                 'Record Updated',
                 `Saved ${Object.keys(payload).length} field(s) on ${inspectedObjectName}.`,
@@ -516,6 +549,339 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                 actionName: 'view'
             }
         });
+    }
+
+    handleOpenCurrentSubtab() {
+        if (!this.inspectedRecordId) return;
+        this.dispatchEvent(
+            new CustomEvent('opensubtab', {
+                detail: {
+                    recordId: this.inspectedRecordId,
+                    label: this.inspectedObjectLabel || this.inspectedObjectName || ''
+                }
+            })
+        );
+    }
+
+    handleOpenRelatedSubtab(event) {
+        event.stopPropagation();
+        const targetId = event.currentTarget.dataset.id;
+        if (!targetId || !isValidSalesforceId(targetId)) return;
+        const label = event.currentTarget.dataset.label || '';
+        this.dispatchEvent(
+            new CustomEvent('opensubtab', {
+                detail: {
+                    recordId: to18CharId(targetId),
+                    label
+                }
+            })
+        );
+    }
+
+    // =========================================================================
+    // DIFF OPEN CONSOLE TABS WORKBENCH
+    // =========================================================================
+
+    @api
+    async openConsoleTabsDiff() {
+        this.isDiffPanelOpen = true;
+        this.diffError = '';
+        await this.refreshConsoleRecordTabs({ autoRunDiff: true });
+    }
+
+    handleOpenConsoleTabsDiff() {
+        this.openConsoleTabsDiff();
+    }
+
+    handleCloseDiffPanel() {
+        this.isDiffPanelOpen = false;
+    }
+
+    handleRefreshConsoleTabs() {
+        this.refreshConsoleRecordTabs({ autoRunDiff: false });
+    }
+
+    async refreshConsoleRecordTabs({ autoRunDiff = false } = {}) {
+        let tabs = [];
+        if (typeof this.getConsoleTabsFn === 'function') {
+            try {
+                const res = await this.getConsoleTabsFn();
+                tabs = Array.isArray(res) ? res : [];
+            } catch {
+                tabs = [];
+            }
+        }
+        this.consoleRecordTabs = tabs;
+
+        const pair = selectDefaultDiffPair(tabs, this.inspectedRecordId || '');
+        if (!this.diffLeftRecordId || !isValidSalesforceId(this.diffLeftRecordId)) {
+            this.diffLeftRecordId = pair.leftId;
+        }
+        if (
+            !this.diffRightRecordId ||
+            !isValidSalesforceId(this.diffRightRecordId) ||
+            this.diffRightRecordId === this.diffLeftRecordId
+        ) {
+            this.diffRightRecordId = pair.rightId;
+        }
+
+        if (autoRunDiff && isValidSalesforceId(this.diffLeftRecordId) && isValidSalesforceId(this.diffRightRecordId)) {
+            await this.runConsoleTabsDiff();
+        }
+    }
+
+    get hasConsoleRecordTabs() {
+        return this.consoleRecordTabs.length > 0;
+    }
+
+    get diffTabOptionsLeft() {
+        return this.consoleRecordTabs.map((t) => ({
+            value: t.recordId,
+            label: `${t.title}${t.objectApiName ? ' (' + t.objectApiName + ')' : ''}${t.isFocused ? ' ★' : ''}`,
+            selected: isSameRecord(t.recordId, this.diffLeftRecordId)
+        }));
+    }
+
+    get diffTabOptionsRight() {
+        return this.consoleRecordTabs.map((t) => ({
+            value: t.recordId,
+            label: `${t.title}${t.objectApiName ? ' (' + t.objectApiName + ')' : ''}${t.isFocused ? ' ★' : ''}`,
+            selected: isSameRecord(t.recordId, this.diffRightRecordId)
+        }));
+    }
+
+    get isRunDiffDisabled() {
+        return (
+            this.isLoadingDiff ||
+            !isValidSalesforceId(this.diffLeftRecordId) ||
+            !isValidSalesforceId(this.diffRightRecordId)
+        );
+    }
+
+    get hasDiffResults() {
+        return !this.isLoadingDiff && this.diffRows.length > 0;
+    }
+
+    get diffChangesOnlyChipClass() {
+        return `filter-chip ${this.diffChangesOnly ? 'active' : ''}`;
+    }
+
+    get diffCustomOnlyChipClass() {
+        return `filter-chip ${this.diffCustomOnly ? 'active' : ''}`;
+    }
+
+    get diffHideBothNullChipClass() {
+        return `filter-chip ${this.diffHideBothNull ? 'active' : ''}`;
+    }
+
+    get diffLeftHeaderLabel() {
+        if (!this.diffLeftMeta) return this.diffLeftRecordId || 'Record A';
+        return `${this.diffLeftMeta.objectName} (${this.diffLeftMeta.recordId})`;
+    }
+
+    get diffRightHeaderLabel() {
+        if (!this.diffRightMeta) return this.diffRightRecordId || 'Record B';
+        return `${this.diffRightMeta.objectName} (${this.diffRightMeta.recordId})`;
+    }
+
+    get filteredDiffRows() {
+        const cache = this._filteredDiffCache;
+        if (
+            cache &&
+            cache.diffRows === this.diffRows &&
+            cache.diffChangesOnly === this.diffChangesOnly &&
+            cache.diffCustomOnly === this.diffCustomOnly &&
+            cache.diffHideBothNull === this.diffHideBothNull &&
+            cache.diffSearchTerm === this.diffSearchTerm
+        ) {
+            return cache.result;
+        }
+        const q = (this.diffSearchTerm || '').trim().toLowerCase();
+        const result = this.diffRows.filter((row) => {
+            if (this.diffChangesOnly && !row.isDifferent) return false;
+            if (this.diffCustomOnly && !row.isCustom) return false;
+            if (this.diffHideBothNull && row.isBothNull) return false;
+            if (!q) return true;
+            return row._searchText ? row._searchText.includes(q) : row.apiName.toLowerCase().includes(q);
+        });
+        this._filteredDiffCache = {
+            diffRows: this.diffRows,
+            diffChangesOnly: this.diffChangesOnly,
+            diffCustomOnly: this.diffCustomOnly,
+            diffHideBothNull: this.diffHideBothNull,
+            diffSearchTerm: this.diffSearchTerm,
+            result
+        };
+        return result;
+    }
+
+    handleDiffSelectChange(event) {
+        const side = event.target.dataset.side;
+        const val = (event.target.value || '').trim();
+        if (!val) return;
+        const id18 = isValidSalesforceId(val) ? to18CharId(val) : val;
+        if (side === 'left') {
+            this.diffLeftRecordId = id18;
+        } else if (side === 'right') {
+            this.diffRightRecordId = id18;
+        }
+    }
+
+    handleDiffIdInputChange(event) {
+        const side = event.target.dataset.side;
+        const val = (event.target.value || '').trim();
+        if (side === 'left') {
+            this.diffLeftRecordId = val;
+        } else if (side === 'right') {
+            this.diffRightRecordId = val;
+        }
+    }
+
+    handleSwapDiffRecords() {
+        const prevLeft = this.diffLeftRecordId;
+        this.diffLeftRecordId = this.diffRightRecordId;
+        this.diffRightRecordId = prevLeft;
+        if (isValidSalesforceId(this.diffLeftRecordId) && isValidSalesforceId(this.diffRightRecordId)) {
+            this.runConsoleTabsDiff();
+        }
+    }
+
+    handleToggleDiffChangesOnly() {
+        this.diffChangesOnly = !this.diffChangesOnly;
+    }
+
+    handleToggleDiffCustomOnly() {
+        this.diffCustomOnly = !this.diffCustomOnly;
+    }
+
+    handleToggleDiffHideBothNull() {
+        this.diffHideBothNull = !this.diffHideBothNull;
+    }
+
+    handleDiffSearchChange(event) {
+        this.diffSearchTerm = event.target.value || '';
+    }
+
+    handleRunDiffClick() {
+        this.runConsoleTabsDiff();
+    }
+
+    async runConsoleTabsDiff() {
+        if (
+            typeof this.restRequestFn !== 'function' ||
+            typeof this.getObjectDescribeFn !== 'function' ||
+            typeof this.resolveObjectNameFn !== 'function'
+        ) {
+            return;
+        }
+        if (!isValidSalesforceId(this.diffLeftRecordId) || !isValidSalesforceId(this.diffRightRecordId)) {
+            this.diffError = 'Select or enter two valid 15 or 18-character Record IDs to compare.';
+            return;
+        }
+
+        const idA = to18CharId(this.diffLeftRecordId);
+        const idB = to18CharId(this.diffRightRecordId);
+        this.diffLeftRecordId = idA;
+        this.diffRightRecordId = idB;
+
+        const seq = ++this._diffSeq;
+        this.isLoadingDiff = true;
+        this.diffError = '';
+
+        try {
+            const [objA, objB] = await Promise.all([this.resolveObjectNameFn(idA), this.resolveObjectNameFn(idB)]);
+            if (seq !== this._diffSeq) return;
+            if (!objA) throw new Error(`Could not resolve SObject type for Record A (${idA}).`);
+            if (!objB) throw new Error(`Could not resolve SObject type for Record B (${idB}).`);
+
+            const sameObj = objA === objB;
+            const [describeA, describeB, recResA, recResB] = await Promise.all([
+                this.getObjectDescribeFn(objA, { useToolingApi: false }),
+                sameObj ? Promise.resolve(null) : this.getObjectDescribeFn(objB, { useToolingApi: false }),
+                this.restRequestFn(`/sobjects/${encodeURIComponent(objA)}/${encodeURIComponent(idA)}`),
+                this.restRequestFn(`/sobjects/${encodeURIComponent(objB)}/${encodeURIComponent(idB)}`)
+            ]);
+            if (seq !== this._diffSeq) return;
+
+            const resolvedDescB = sameObj ? describeA : describeB;
+            const recA = (recResA && recResA.body) || {};
+            const recB = (recResB && recResB.body) || {};
+
+            this.diffLeftMeta = { recordId: idA, objectName: objA, label: (describeA && describeA.label) || objA };
+            this.diffRightMeta = {
+                recordId: idB,
+                objectName: objB,
+                label: (resolvedDescB && resolvedDescB.label) || objB
+            };
+
+            const computed = computeRecordFieldDiff({
+                recordA: recA,
+                recordB: recB,
+                describeA,
+                describeB: resolvedDescB
+            });
+            this.diffRows = computed.rows;
+            this.diffSummary = computed.summary;
+        } catch (err) {
+            if (seq === this._diffSeq) {
+                this.diffError = err.message || String(err);
+                this.diffRows = [];
+            }
+        } finally {
+            if (seq === this._diffSeq) {
+                this.isLoadingDiff = false;
+            }
+        }
+    }
+
+    handleInspectDiffSide(event) {
+        const side = event.currentTarget.dataset.side;
+        const targetId = side === 'left' ? this.diffLeftRecordId : this.diffRightRecordId;
+        if (!targetId || !isValidSalesforceId(targetId)) return;
+        const id18 = to18CharId(targetId);
+        this.inspectRecordIdInput = id18;
+        this.dispatchEvent(new CustomEvent('recordselected', { detail: { recordId: id18 } }));
+        this.inspectRecord(id18);
+    }
+
+    handleOpenDiffSideSubtab(event) {
+        const side = event.currentTarget.dataset.side;
+        const targetId = side === 'left' ? this.diffLeftRecordId : this.diffRightRecordId;
+        if (!targetId || !isValidSalesforceId(targetId)) return;
+        this.dispatchEvent(new CustomEvent('opensubtab', { detail: { recordId: to18CharId(targetId) } }));
+    }
+
+    handleExportDiffCsv() {
+        const headers = ['Field Label', 'API Name', 'Type', 'Status', 'Record A Value', 'Record B Value'];
+        const rows = this.filteredDiffRows.map((r) => [
+            r.label,
+            r.apiName,
+            r.typeLabel,
+            r.statusLabel,
+            r.valueA,
+            r.valueB
+        ]);
+        const csv = buildCsvString(headers, rows);
+        this.triggerDownload(`diff_${this.diffLeftRecordId}_vs_${this.diffRightRecordId}.csv`, csv);
+    }
+
+    handleExportDiffJson() {
+        const payload = {
+            recordA: this.diffLeftMeta || { recordId: this.diffLeftRecordId },
+            recordB: this.diffRightMeta || { recordId: this.diffRightRecordId },
+            summary: this.diffSummary,
+            fields: this.filteredDiffRows.map((r) => ({
+                apiName: r.apiName,
+                label: r.label,
+                status: r.status,
+                valueA: r.valueA,
+                valueB: r.valueB
+            }))
+        };
+        this.triggerDownload(
+            `diff_${this.diffLeftRecordId}_vs_${this.diffRightRecordId}.json`,
+            JSON.stringify(payload, null, 2)
+        );
     }
 
     handleRecordFinderObjectChange(event) {

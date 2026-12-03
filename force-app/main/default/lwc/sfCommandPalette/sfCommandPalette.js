@@ -57,6 +57,7 @@ export default class SfCommandPalette extends LightningElement {
     @api isProduction = false;
     @api isInUtilityBar = false;
     @api isUtilityExpanded = false;
+    @api isConsoleNavigation = false;
     @api allObjectsList = [];
     @api keyPrefixMap = {};
     @api savedQueries = [];
@@ -355,6 +356,19 @@ export default class SfCommandPalette extends LightningElement {
                 badge: 'Popover',
                 keywords: 'quick users popover loginas'
             },
+            ...(this.isConsoleNavigation
+                ? [
+                      {
+                          id: 'act_diff_console_tabs',
+                          type: 'diff-console-tabs',
+                          title: 'Diff Open Console Tabs',
+                          subtitle:
+                              'Compare two records currently open in adjacent Lightning Console tabs side-by-side',
+                          badge: 'Console',
+                          keywords: 'diff compare console tabs side by side records'
+                      }
+                  ]
+                : []),
             ...(isInUtilityBar
                 ? [
                       {

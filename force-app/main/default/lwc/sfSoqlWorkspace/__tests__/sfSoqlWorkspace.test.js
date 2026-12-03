@@ -1,4 +1,5 @@
 import { createElement } from 'lwc';
+import { RefreshEventName } from 'lightning/refresh';
 import SfSoqlWorkspace from 'c/sfSoqlWorkspace';
 
 async function flushPromises(ticks = 6) {
@@ -165,5 +166,77 @@ describe('c-sf-soql-workspace', () => {
                 { attributes: { type: 'Account' }, Id: '0015g00000FGHIJAA5', Name: 'Acme Two Updated' }
             ]
         });
+    });
+
+    it('dispatches RefreshEvent on grid edit save and row delete, and opens Console Subtabs from result IDs', async () => {
+        const restRequestFn = jest.fn(async (path, method = 'GET') => {
+            if (method === 'PATCH') {
+                return { body: [{ id: '0015g00000ABCDEAA5', success: true }] };
+            }
+            if (method === 'DELETE') {
+                return { body: null };
+            }
+            return {
+                durationMs: 9,
+                body: {
+                    totalSize: 1,
+                    records: [{ attributes: { type: 'Account' }, Id: '0015g00000ABCDEAA5', Name: 'Acme One' }]
+                }
+            };
+        });
+
+        const el = createElement('c-sf-soql-workspace', { is: SfSoqlWorkspace });
+        el.bridgeReady = true;
+        el.isConsoleNavigation = true;
+        el.restRequestFn = restRequestFn;
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue({
+            name: 'Account',
+            fields: [
+                { name: 'Id', label: 'Id', type: 'id' },
+                { name: 'Name', label: 'Name', type: 'string' }
+            ]
+        });
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const refreshHandler = jest.fn();
+        const subtabHandler = jest.fn();
+        el.addEventListener(RefreshEventName, refreshHandler);
+        el.addEventListener('opensubtab', subtabHandler);
+
+        el.openQuery('SELECT Id, Name FROM Account LIMIT 1', { autoExecute: true });
+        await flushPromises();
+
+        // Console subtab button on ID cell
+        const subtabBtn = el.shadowRoot.querySelector('button.subtab-link-btn[data-id="0015g00000ABCDEAA5"]');
+        expect(subtabBtn).not.toBeNull();
+        subtabBtn.click();
+        expect(subtabHandler).toHaveBeenCalledTimes(1);
+        expect(subtabHandler.mock.calls[0][0].detail).toEqual({ recordId: '0015g00000ABCDEAA5' });
+
+        // Grid edit save -> RefreshEvent
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+            b.textContent.includes('Grid Inline Edit')
+        );
+        editBtn.click();
+        await flushPromises();
+
+        const cellInput = el.shadowRoot.querySelector('input.inline-input[data-col="Name"]');
+        cellInput.value = 'Acme Renamed';
+        cellInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const saveBtn = Array.from(el.shadowRoot.querySelectorAll('lightning-button')).find((b) =>
+            String(b.label || '').includes('Save')
+        );
+        saveBtn.click();
+        await flushPromises(8);
+        expect(refreshHandler).toHaveBeenCalledTimes(1);
+
+        // Row delete -> RefreshEvent
+        const delBtn = el.shadowRoot.querySelector('button.icon-btn.danger[data-id="0015g00000ABCDEAA5"]');
+        delBtn.click();
+        await flushPromises(8);
+        expect(refreshHandler).toHaveBeenCalledTimes(2);
     });
 });

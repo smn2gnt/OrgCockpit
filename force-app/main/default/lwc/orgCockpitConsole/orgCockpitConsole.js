@@ -3,14 +3,25 @@ import { CurrentPageReference, NavigationMixin } from 'lightning/navigation';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import { getObjectInfo, getPicklistValuesByRecordType } from 'lightning/uiObjectInfoApi';
 import { getRecord } from 'lightning/uiRecordApi';
-import { EnclosingUtilityId, getInfo, minimize, updatePanel } from 'lightning/platformUtilityBarApi';
+import { EnclosingUtilityId, getInfo, minimize, updatePanel, updateUtility } from 'lightning/platformUtilityBarApi';
 import {
     EnclosingTabId,
     IsConsoleNavigation,
+    getAllTabInfo,
     getFocusedTabInfo,
+    openSubtab,
+    openTab,
+    refreshTab,
     setTabIcon,
     setTabLabel
 } from 'lightning/platformWorkspaceApi';
+import { extractConsoleRecordTabs, findMatchingConsoleTabIds } from './consoleTabsHelper';
+import {
+    EXCEPTION_LOG_POLL_INTERVAL_MS,
+    computeUtilityBarAttrs,
+    isUnhandledExceptionLog,
+    upsertTelemetryAlert
+} from './utilityTelemetry';
 import USER_ID from '@salesforce/user/Id';
 import PROFILE_NAME_FIELD from '@salesforce/schema/User.Profile.Name';
 import USERNAME_FIELD from '@salesforce/schema/User.Username';
@@ -123,7 +134,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     _pendingRecordId = '';
 
     // Global SObjects catalog & keyPrefix map
-    @track allObjectsList = [];
+    allObjectsList = [];
     @track keyPrefixToObjectMap = { ...STANDARD_KEY_PREFIXES };
     describeCache = new Map();
 
@@ -224,6 +235,13 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         healthStatus: 'healthy'
     };
 
+    // Proactive Utility Bar Telemetry
+    @track telemetryAlerts = [];
+    @track isExceptionLogWatchEnabled = false;
+    _exceptionLogPollTimer = null;
+    _seenExceptionLogIds = new Set();
+    _hasSeededExceptionLogBaseline = false;
+
     _userSearchSeq = 0;
     _userDetailSeq = 0;
     _userPermSeq = 0;
@@ -282,6 +300,8 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     boundCometdUnsubscribe = (channel) => this.cometdUnsubscribe(channel);
 
     boundCometdDisconnect = () => this.cometdDisconnect();
+
+    boundGetConsoleRecordTabs = () => this.getConsoleRecordTabs();
 
     // =========================================================================
     // LIFECYCLE & WIRES
@@ -343,6 +363,10 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         this.template.querySelector('c-sf-data-import')?.stopActiveImport();
         this.template.querySelector('c-sf-event-streamer')?.unsubscribeAll();
         this.template.querySelector('c-sf-org-health')?.stopAutoRefresh();
+        if (this._exceptionLogPollTimer) {
+            clearInterval(this._exceptionLogPollTimer);
+            this._exceptionLogPollTimer = null;
+        }
         if (this._bridgeClient) {
             this._bridgeClient.dispose();
             this._bridgeClient = null;
@@ -429,6 +453,13 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             this._pendingHandoffSnapshot = null;
             this._handoffSafeMode = null;
             this._activeHandoffToken = '';
+            this.isExceptionLogWatchEnabled = true;
+            if (this.bridgeReady) {
+                this.syncExceptionLogWatcher();
+            }
+            if (this.telemetryAlerts.length > 0) {
+                this.syncUtilityBarTelemetry();
+            }
             if (!prev) {
                 this.captureDefaultUtilitySize();
                 if (this.activeRecordId && isValidSalesforceId(this.activeRecordId)) {
@@ -896,6 +927,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         this.bridgeReady = true;
         this.initializeCatalogAndContext();
         this.applyPendingHandoffBridgeState();
+        this.syncExceptionLogWatcher();
         if (this.isInUtilityBar && this.activeRecordId && isValidSalesforceId(this.activeRecordId)) {
             this.broadcastCurrentRecord(this.activeRecordId, this.objectApiName, true);
         } else if (!this.isInUtilityBar && this.followActiveRecord) {
@@ -1365,6 +1397,10 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     get isInUtilityBar() {
         return Boolean(this._utilityId);
+    }
+
+    get isConsoleNavigation() {
+        return Boolean(this._isConsoleNavigation);
     }
 
     get showFollowRecordToggle() {
@@ -1930,6 +1966,101 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         this.openRecordInInspector(targetId, true);
     }
 
+    async handleRecordsModified(event) {
+        const detail = event.detail || {};
+        const rawIds = Array.isArray(detail.recordIds) ? detail.recordIds : [];
+        const recordIds = rawIds.map((id) => (isValidSalesforceId(id) ? to18CharId(id) : '')).filter(Boolean);
+        if (recordIds.length === 0) return;
+
+        if (
+            detail.source !== 'inspector' &&
+            this.activeRecordId &&
+            recordIds.some((id) => isSameRecord(id, this.activeRecordId))
+        ) {
+            const inspector = this.template.querySelector('c-sf-record-inspector');
+            if (
+                inspector &&
+                (this.activeTab === 'record' ||
+                    isSameRecord(inspector.getWorkspaceSnapshot()?.recordId, this.activeRecordId))
+            ) {
+                inspector.inspect(this.activeRecordId, true);
+            }
+        }
+
+        if (this._isConsoleNavigation) {
+            await this.refreshMatchingConsoleTabs(recordIds);
+        }
+    }
+
+    async refreshMatchingConsoleTabs(recordIds) {
+        if (!this._isConsoleNavigation || !Array.isArray(recordIds) || recordIds.length === 0) return;
+        try {
+            const allTabs = await getAllTabInfo();
+            const matchedTabIds = findMatchingConsoleTabIds(allTabs, recordIds);
+            if (matchedTabIds.length === 0) return;
+            await Promise.allSettled(matchedTabIds.map((tabId) => refreshTab(tabId, { includeAllSubtabs: false })));
+        } catch {
+            // Ignore workspace tab refresh failures outside console or on restricted tabs
+        }
+    }
+
+    async getConsoleRecordTabs() {
+        if (!this._isConsoleNavigation) return [];
+        try {
+            const allTabs = await getAllTabInfo();
+            return extractConsoleRecordTabs(allTabs);
+        } catch {
+            return [];
+        }
+    }
+
+    async handleOpenConsoleSubtab(event) {
+        const detail = event.detail || {};
+        const rawId = detail.recordId;
+        if (!rawId || !isValidSalesforceId(rawId)) return;
+        const id18 = to18CharId(rawId);
+        const label = typeof detail.label === 'string' ? detail.label.trim() : '';
+
+        if (this._isConsoleNavigation) {
+            try {
+                let parentTabId = '';
+                const focused = await getFocusedTabInfo();
+                if (focused) {
+                    parentTabId = focused.isSubtab ? focused.parentTabId || '' : focused.tabId || '';
+                }
+                if (!parentTabId && this._enclosingTabId) {
+                    parentTabId = this._enclosingTabId;
+                }
+                if (!parentTabId) {
+                    const allTabs = await getAllTabInfo();
+                    if (Array.isArray(allTabs) && allTabs.length > 0 && allTabs[0].tabId) {
+                        parentTabId = allTabs[0].tabId;
+                    }
+                }
+                const subtabOpts = { recordId: id18, focus: true };
+                if (label) {
+                    subtabOpts.label = label;
+                }
+                if (parentTabId) {
+                    await openSubtab(parentTabId, subtabOpts);
+                } else {
+                    await openTab(subtabOpts);
+                }
+                return;
+            } catch {
+                // Fall back to standard NavigationMixin below if console subtab creation fails
+            }
+        }
+
+        this[NavigationMixin.Navigate]({
+            type: 'standard__recordPage',
+            attributes: {
+                recordId: id18,
+                actionName: 'view'
+            }
+        });
+    }
+
     handleOpenQueryEvent(event) {
         const query = event.detail && event.detail.query;
         if (!query) return;
@@ -1983,6 +2114,200 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             failedAsyncCount: detail.failedAsyncCount || 0,
             healthStatus: detail.healthStatus || 'healthy'
         };
+    }
+
+    // =========================================================================
+    // PROACTIVE UTILITY BAR TELEMETRY
+    // =========================================================================
+
+    get hasTelemetryAlerts() {
+        return this.telemetryAlerts.length > 0;
+    }
+
+    get latestTelemetryAlert() {
+        return this.telemetryAlerts.length > 0 ? this.telemetryAlerts[0] : null;
+    }
+
+    get telemetryAlertCount() {
+        return this.telemetryAlerts.length;
+    }
+
+    get telemetryAlertBannerClass() {
+        const latest = this.latestTelemetryAlert;
+        const sev = latest && latest.severity === 'warning' ? 'warning' : 'error';
+        return `telemetry-alert-banner ${sev}`;
+    }
+
+    get telemetryAlertOpenLabel() {
+        const latest = this.latestTelemetryAlert;
+        if (!latest) return 'Open';
+        if (latest.source === 'logs') return 'Open Log';
+        if (latest.source === 'health') return 'Open Job';
+        if (latest.source === 'events') return 'Open Events';
+        return 'Open';
+    }
+
+    get exceptionWatchToggleLabel() {
+        return this.isExceptionLogWatchEnabled ? 'Watch Exceptions: ON' : 'Watch Exceptions: OFF';
+    }
+
+    get exceptionWatchToggleVariant() {
+        return this.isExceptionLogWatchEnabled ? 'brand' : 'neutral';
+    }
+
+    pushTelemetryAlert(alert) {
+        if (!alert || !alert.id) return;
+        this.telemetryAlerts = upsertTelemetryAlert(this.telemetryAlerts, alert);
+        this.syncUtilityBarTelemetry();
+    }
+
+    async syncUtilityBarTelemetry() {
+        if (!this._utilityId || typeof updateUtility !== 'function') return;
+        try {
+            const attrs = computeUtilityBarAttrs(this.telemetryAlerts);
+            await updateUtility(this._utilityId, attrs);
+        } catch {
+            // Ignore utility bar telemetry update failures outside utility context
+        }
+    }
+
+    handleStreamErrorTelemetry(event) {
+        const detail = event.detail || {};
+        const channel = detail.channel || '';
+        const source = detail.source || 'emp';
+        const msg = detail.message || 'Streaming error occurred.';
+        const idSuffix = detail.eventId || channel || source;
+        this.pushTelemetryAlert({
+            id: `stream_${source}_${idSuffix}`,
+            source: 'events',
+            severity: source === 'cdc_gap' ? 'warning' : 'error',
+            title: source === 'cdc_gap' ? 'CDC Gap Event' : 'Event Stream Error',
+            message: channel ? `${channel}: ${msg}` : msg,
+            channel,
+            ts: Date.now()
+        });
+    }
+
+    handleWatchedJobFailedTelemetry(event) {
+        const detail = event.detail || {};
+        const jobId = detail.jobId || '';
+        if (!jobId) return;
+        const className = detail.className || 'AsyncApexJob';
+        const status = detail.status || 'Failed';
+        const ext = detail.extendedStatus ? ` — ${detail.extendedStatus}` : '';
+        this.pushTelemetryAlert({
+            id: `job_${jobId}`,
+            source: 'health',
+            severity: 'error',
+            title: `Watched Job ${status}`,
+            message: `${className} (${jobId})${ext}`,
+            jobId,
+            ts: Date.now()
+        });
+    }
+
+    handleToggleExceptionLogWatch() {
+        this.isExceptionLogWatchEnabled = !this.isExceptionLogWatchEnabled;
+        this.syncExceptionLogWatcher();
+        if (this.isExceptionLogWatchEnabled && this.bridgeReady) {
+            this.checkMyExceptionLogs();
+        }
+    }
+
+    syncExceptionLogWatcher() {
+        if (this._exceptionLogPollTimer) {
+            clearInterval(this._exceptionLogPollTimer);
+            this._exceptionLogPollTimer = null;
+        }
+        if (!this.isExceptionLogWatchEnabled || !this.bridgeReady) {
+            return;
+        }
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        this._exceptionLogPollTimer = setInterval(() => {
+            this.checkMyExceptionLogs();
+        }, EXCEPTION_LOG_POLL_INTERVAL_MS);
+    }
+
+    @api
+    async checkMyExceptionLogs() {
+        if (!this.bridgeReady || !this.isExceptionLogWatchEnabled) return;
+        const currentUserId = this.orgInfo.userId || USER_ID;
+        if (!currentUserId) return;
+        const q =
+            'SELECT Id, LogUserId, LogUser.Name, Operation, Status, LogLength, StartTime ' +
+            `FROM ApexLog WHERE LogUserId = '${escapeSoqlLiteral(currentUserId)}' ORDER BY StartTime DESC LIMIT 10`;
+        try {
+            const res = await this.restRequest(`/tooling/query/?q=${encodeURIComponent(q)}`, 'GET', null, 'json', {
+                cancelKey: 'telemetry_exception_logs'
+            });
+            const records = (res && res.body && res.body.records) || [];
+            this.processExceptionLogsForTelemetry(records, {
+                seedOnly: !this._hasSeededExceptionLogBaseline
+            });
+        } catch {
+            // Ignore transient background ApexLog polling errors
+        }
+    }
+
+    processExceptionLogsForTelemetry(records, { seedOnly = false } = {}) {
+        const list = Array.isArray(records) ? records : [];
+        const currentUserId = this.orgInfo.userId || USER_ID;
+        const myLogs = list.filter((rec) => {
+            if (!rec || !rec.Id) return false;
+            return !rec.LogUserId || !currentUserId || isSameRecord(rec.LogUserId, currentUserId);
+        });
+
+        if (seedOnly || !this._hasSeededExceptionLogBaseline) {
+            myLogs.forEach((rec) => {
+                this._seenExceptionLogIds.add(to18CharId(rec.Id) || rec.Id);
+            });
+            this._hasSeededExceptionLogBaseline = true;
+            return;
+        }
+
+        myLogs.forEach((rec) => {
+            const id18 = to18CharId(rec.Id) || rec.Id;
+            if (this._seenExceptionLogIds.has(id18)) return;
+            this._seenExceptionLogIds.add(id18);
+            if (isUnhandledExceptionLog(rec)) {
+                this.pushTelemetryAlert({
+                    id: `log_${id18}`,
+                    source: 'logs',
+                    severity: 'error',
+                    title: 'Unhandled Apex Exception',
+                    message: `${rec.Operation || 'Apex Execution'} — ${rec.Status}`,
+                    logId: id18,
+                    ts: Date.now()
+                });
+            }
+        });
+    }
+
+    handleOpenLatestTelemetryAlert() {
+        const alert = this.latestTelemetryAlert;
+        if (!alert) return;
+
+        this.telemetryAlerts = this.telemetryAlerts.filter((a) => a.id !== alert.id);
+        this.syncUtilityBarTelemetry();
+
+        if (alert.source === 'logs') {
+            this.switchToTab('logs');
+            if (alert.logId && this.bridgeReady) {
+                this.loadDebugLogBody(alert.logId);
+            }
+        } else if (alert.source === 'health') {
+            this.switchToTab('health');
+            Promise.resolve().then(() => {
+                this.template.querySelector('c-sf-org-health')?.focusAsyncJob(alert.jobId);
+            });
+        } else if (alert.source === 'events') {
+            this.switchToTab('events');
+        }
+    }
+
+    handleDismissAllTelemetryAlerts() {
+        this.telemetryAlerts = [];
+        this.syncUtilityBarTelemetry();
     }
 
     handleQueriesUpdated(event) {
@@ -2322,6 +2647,12 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 this.switchToTab('health');
                 this.template.querySelector('c-sf-org-health')?.openSection(cmd.section || 'limits');
                 break;
+            case 'diff-console-tabs':
+                this.switchToTab('record');
+                Promise.resolve().then(() => {
+                    this.template.querySelector('c-sf-record-inspector')?.openConsoleTabsDiff();
+                });
+                break;
             default:
                 break;
         }
@@ -2339,7 +2670,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 ? ` WHERE LogUserId = '${escapeSoqlLiteral(this.logFilterUserId)}'`
                 : '';
             const q =
-                'SELECT Id, LogUser.Name, Operation, Application, Status, LogLength, DurationMilliseconds, StartTime ' +
+                'SELECT Id, LogUserId, LogUser.Name, Operation, Application, Status, LogLength, DurationMilliseconds, StartTime ' +
                 `FROM ApexLog${whereClause} ORDER BY StartTime DESC LIMIT 50`;
             const res = await this.restRequest(`/tooling/query/?q=${encodeURIComponent(q)}`);
             const records = (res && res.body && res.body.records) || [];
@@ -2351,6 +2682,11 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 sizeKb: ((r.LogLength || 0) / 1024).toFixed(1),
                 formattedTime: r.StartTime ? new Date(r.StartTime).toLocaleTimeString() : ''
             }));
+            if (this.isExceptionLogWatchEnabled) {
+                this.processExceptionLogsForTelemetry(records, {
+                    seedOnly: !this._hasSeededExceptionLogBaseline
+                });
+            }
         } catch (err) {
             this.logsError = err.message || String(err);
         } finally {

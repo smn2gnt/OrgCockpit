@@ -1104,3 +1104,85 @@
     color: var(--sfdt-text-muted);
     line-height: 1.3;
 }
+
+/* Proactive Telemetry Alert Bar */
+.telemetry-alert-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.45rem 1.25rem;
+    font-size: 0.78rem;
+    border-bottom: 1px solid var(--sfdt-danger-border);
+    background: var(--sfdt-danger-soft-bg);
+    color: var(--sfdt-danger-text);
+}
+
+.telemetry-alert-banner.warning {
+    border-bottom-color: var(--sfdt-warn-border);
+    background: var(--sfdt-warn-soft-bg);
+    color: var(--sfdt-warn-text);
+}
+
+.telemetry-alert-text {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.telemetry-alert-pill {
+    background: #991b1b;
+    color: #ffffff;
+    font-size: 0.65rem;
+    font-weight: 800;
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
+    letter-spacing: 0.04em;
+}
+
+.telemetry-alert-banner.warning .telemetry-alert-pill {
+    background: #b45309;
+}
+
+.telemetry-alert-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.telemetry-alert-btn,
+.telemetry-dismiss-btn {
+    background: var(--sfdt-bg-surface);
+    border: 1px solid var(--sfdt-danger-border);
+    color: var(--sfdt-danger-text);
+    border-radius: 4px;
+    padding: 0.18rem 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.telemetry-alert-banner.warning .telemetry-alert-btn,
+.telemetry-alert-banner.warning .telemetry-dismiss-btn {
+    border-color: var(--sfdt-warn-border);
+    color: var(--sfdt-warn-text);
+}
+
+.telemetry-alert-btn:hover {
+    background: var(--sfdt-danger-bg);
+}
+
+.telemetry-alert-banner.warning .telemetry-alert-btn:hover {
+    background: var(--sfdt-warn-bg);
+}
+
+.telemetry-dismiss-btn {
+    border-color: var(--sfdt-border-strong);
+    color: var(--sfdt-text-secondary);
+}
+
+.telemetry-dismiss-btn:hover {
+    background: var(--sfdt-bg-muted);
+}

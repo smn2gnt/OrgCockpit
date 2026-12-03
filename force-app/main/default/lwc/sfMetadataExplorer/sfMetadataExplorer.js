@@ -1,11 +1,18 @@
-import { LightningElement, api, track } from 'lwc';
+import { LightningElement, api } from 'lwc';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import { buildCsvString, downloadTextFile, formatFieldTypeBadge } from 'c/orgCockpitService';
+
+const OBJECT_SEARCH_DEBOUNCE_MS = 150;
+const FIELD_FILTER_DEBOUNCE_MS = 150;
+const INITIAL_VISIBLE_OBJECTS = 100;
+const VISIBLE_OBJECTS_STEP = 100;
 
 export default class SfMetadataExplorer extends LightningElement {
     _bridgeReady = false;
     _isActiveTab = false;
     _getObjectDescribeFn;
+    _allObjectsList = [];
+    _indexedObjects = [];
 
     @api
     get bridgeReady() {
@@ -38,6 +45,35 @@ export default class SfMetadataExplorer extends LightningElement {
         this.maybeDescribeInitialObject();
     }
 
+    @api
+    get allObjectsList() {
+        return this._allObjectsList;
+    }
+    set allObjectsList(val) {
+        const source = Array.isArray(val) ? val : [];
+        this._allObjectsList = source;
+        const indexed = [];
+        for (let i = 0; i < source.length; i++) {
+            const o = source[i];
+            if (!o || !o.name) continue;
+            const name = String(o.name);
+            const label = o.label ? String(o.label) : name;
+            const keyPrefix = o.keyPrefix ? String(o.keyPrefix) : '';
+            indexed.push({
+                name,
+                label,
+                keyPrefix,
+                custom: o.custom === true,
+                _nameLower: name.toLowerCase(),
+                _labelLower: label.toLowerCase(),
+                _prefixLower: keyPrefix.toLowerCase()
+            });
+        }
+        this._indexedObjects = indexed;
+        this.hasAnyObjects = indexed.length > 0;
+        this.recomputeFilteredObjects();
+    }
+
     maybeDescribeInitialObject() {
         if (
             this._bridgeReady &&
@@ -51,24 +87,61 @@ export default class SfMetadataExplorer extends LightningElement {
         }
     }
 
-    @api allObjectsList = [];
+    objectSearchTerm = '';
+    objCustomOnly = false;
+    selectedMetaObjectName = 'Account';
+    isDescribingObject = false;
+    objectMetadata = null;
+    metaSubTab = 'fields';
+    metaFieldFilter = '';
 
-    @track objectSearchTerm = '';
-    @track objCustomOnly = false;
-    @track selectedMetaObjectName = 'Account';
-    @track isDescribingObject = false;
-    @track objectMetadata = null;
-    @track metaSubTab = 'fields';
-    @track metaFieldFilter = '';
+    filteredObjectsList = [];
+    totalMatchedObjectsCount = 0;
+    hasAnyObjects = false;
+    filteredMetaFields = [];
 
     _describeSeq = 0;
-    _filteredObjectsCache = null;
-    _filteredMetaFieldsCache = null;
+    _visibleObjectsLimit = INITIAL_VISIBLE_OBJECTS;
+    _pendingObjectSearchTerm = '';
+    _pendingMetaFieldFilter = '';
+    _objectSearchTimer = null;
+    _fieldFilterTimer = null;
+    _syncObjectSearchInput = false;
+    _syncMetaFieldFilterInput = false;
+
+    disconnectedCallback() {
+        if (this._objectSearchTimer) {
+            clearTimeout(this._objectSearchTimer);
+            this._objectSearchTimer = null;
+        }
+        if (this._fieldFilterTimer) {
+            clearTimeout(this._fieldFilterTimer);
+            this._fieldFilterTimer = null;
+        }
+    }
+
+    renderedCallback() {
+        if (this._syncObjectSearchInput) {
+            const objInput = this.template.querySelector('.object-search-input');
+            if (objInput) {
+                objInput.value = this._pendingObjectSearchTerm || '';
+                this._syncObjectSearchInput = false;
+            }
+        }
+        if (this._syncMetaFieldFilterInput) {
+            const fieldInput = this.template.querySelector('.meta-field-filter-input');
+            if (fieldInput) {
+                fieldInput.value = this._pendingMetaFieldFilter || '';
+                this._syncMetaFieldFilterInput = false;
+            }
+        }
+    }
 
     @api
     selectObject(objectName) {
         if (!objectName) return Promise.resolve();
         this.selectedMetaObjectName = objectName;
+        this.recomputeFilteredObjects();
         return this.describeSelectedMetadataObject(objectName);
     }
 
@@ -76,18 +149,33 @@ export default class SfMetadataExplorer extends LightningElement {
     getWorkspaceSnapshot() {
         return {
             selectedMetaObjectName: this.selectedMetaObjectName || 'Account',
-            objectSearchTerm: this.objectSearchTerm || '',
+            objectSearchTerm: this._pendingObjectSearchTerm || '',
             objCustomOnly: Boolean(this.objCustomOnly),
             metaSubTab: this.metaSubTab || 'fields',
-            metaFieldFilter: this.metaFieldFilter || ''
+            metaFieldFilter: this._pendingMetaFieldFilter || ''
         };
     }
 
     @api
     restoreWorkspaceSnapshot(snapshot) {
         if (!snapshot || typeof snapshot !== 'object') return;
+        if (this._objectSearchTimer) {
+            clearTimeout(this._objectSearchTimer);
+            this._objectSearchTimer = null;
+        }
+        if (this._fieldFilterTimer) {
+            clearTimeout(this._fieldFilterTimer);
+            this._fieldFilterTimer = null;
+        }
         if (typeof snapshot.objectSearchTerm === 'string') {
+            this._pendingObjectSearchTerm = snapshot.objectSearchTerm;
             this.objectSearchTerm = snapshot.objectSearchTerm;
+            this._syncObjectSearchInput = true;
+            const objInput = this.template.querySelector('.object-search-input');
+            if (objInput) {
+                objInput.value = snapshot.objectSearchTerm;
+                this._syncObjectSearchInput = false;
+            }
         }
         if (typeof snapshot.objCustomOnly === 'boolean') {
             this.objCustomOnly = snapshot.objCustomOnly;
@@ -96,77 +184,168 @@ export default class SfMetadataExplorer extends LightningElement {
             this.metaSubTab = snapshot.metaSubTab;
         }
         if (typeof snapshot.metaFieldFilter === 'string') {
+            this._pendingMetaFieldFilter = snapshot.metaFieldFilter;
             this.metaFieldFilter = snapshot.metaFieldFilter;
+            this._syncMetaFieldFilterInput = true;
+            const fieldInput = this.template.querySelector('.meta-field-filter-input');
+            if (fieldInput) {
+                fieldInput.value = snapshot.metaFieldFilter;
+                this._syncMetaFieldFilterInput = false;
+            }
         }
+        this._visibleObjectsLimit = INITIAL_VISIBLE_OBJECTS;
         if (typeof snapshot.selectedMetaObjectName === 'string' && snapshot.selectedMetaObjectName) {
             const changed = snapshot.selectedMetaObjectName !== this.selectedMetaObjectName;
             this.selectedMetaObjectName = snapshot.selectedMetaObjectName;
             if (changed) {
                 this.objectMetadata = null;
             }
+            this.recomputeFilteredObjects();
+            this.recomputeFilteredMetaFields();
             if (this._bridgeReady) {
                 this.describeSelectedMetadataObject(this.selectedMetaObjectName);
             }
+        } else {
+            this.recomputeFilteredObjects();
+            this.recomputeFilteredMetaFields();
         }
     }
 
     handleObjectSearchChange(event) {
-        this.objectSearchTerm = event.target.value;
+        const val = event?.target?.value ?? '';
+        this._pendingObjectSearchTerm = val;
+        if (this._objectSearchTimer) {
+            clearTimeout(this._objectSearchTimer);
+            this._objectSearchTimer = null;
+        }
+        if (val === '') {
+            this.applyObjectSearchTerm('');
+            return;
+        }
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        this._objectSearchTimer = setTimeout(() => {
+            this._objectSearchTimer = null;
+            this.applyObjectSearchTerm(this._pendingObjectSearchTerm);
+        }, OBJECT_SEARCH_DEBOUNCE_MS);
+    }
+
+    handleObjectSearchKeyDown(event) {
+        if (event.key === 'Enter') {
+            if (this._objectSearchTimer) {
+                clearTimeout(this._objectSearchTimer);
+                this._objectSearchTimer = null;
+            }
+            const val = event?.target?.value ?? this._pendingObjectSearchTerm;
+            this.applyObjectSearchTerm(val);
+        }
+    }
+
+    applyObjectSearchTerm(term) {
+        const next = typeof term === 'string' ? term : '';
+        this._pendingObjectSearchTerm = next;
+        this.objectSearchTerm = next;
+        this._visibleObjectsLimit = INITIAL_VISIBLE_OBJECTS;
+        this.recomputeFilteredObjects();
     }
 
     handleToggleObjCustomOnly() {
         this.objCustomOnly = !this.objCustomOnly;
+        this._visibleObjectsLimit = INITIAL_VISIBLE_OBJECTS;
+        this.recomputeFilteredObjects();
+    }
+
+    handleShowMoreObjects() {
+        this._visibleObjectsLimit += VISIBLE_OBJECTS_STEP;
+        this.recomputeFilteredObjects();
     }
 
     get chipObjCustomOnlyClass() {
         return `filter-chip ${this.objCustomOnly ? 'active' : ''}`;
     }
 
-    get filteredObjectsList() {
-        const cache = this._filteredObjectsCache;
-        if (
-            cache &&
-            cache.allObjectsList === this.allObjectsList &&
-            cache.objectSearchTerm === this.objectSearchTerm &&
-            cache.objCustomOnly === this.objCustomOnly &&
-            cache.selectedMetaObjectName === this.selectedMetaObjectName
-        ) {
-            return cache.result;
+    get objectCountLabel() {
+        const shown = this.filteredObjectsList.length;
+        const total = this.totalMatchedObjectsCount;
+        if (total > shown) {
+            return `Showing ${shown} of ${total} objects`;
         }
+        return `${total} objects`;
+    }
+
+    get hasMoreFilteredObjects() {
+        return this.totalMatchedObjectsCount > this.filteredObjectsList.length;
+    }
+
+    get showMoreObjectsLabel() {
+        const remaining = Math.max(0, this.totalMatchedObjectsCount - this.filteredObjectsList.length);
+        return `Show ${Math.min(VISIBLE_OBJECTS_STEP, remaining)} more (${remaining} remaining)`;
+    }
+
+    get hasNoMatchingObjects() {
+        return this.hasAnyObjects && this.filteredObjectsList.length === 0;
+    }
+
+    recomputeFilteredObjects() {
         const q = (this.objectSearchTerm || '').trim().toLowerCase();
-        const source = this.allObjectsList || [];
-        const result = [];
+        const source = this._indexedObjects;
+        const customOnly = this.objCustomOnly;
+        const selectedName = this.selectedMetaObjectName;
+        const limit = this._visibleObjectsLimit;
+
+        const prefixMatches = [];
+        const otherMatches = [];
+
         for (let i = 0; i < source.length; i++) {
             const o = source[i];
-            if (this.objCustomOnly && !o.custom) continue;
-            if (
-                q &&
-                !o.name.toLowerCase().includes(q) &&
-                !(o.label && o.label.toLowerCase().includes(q)) &&
-                !(o.keyPrefix && o.keyPrefix.toLowerCase().includes(q))
-            ) {
+            if (customOnly && !o.custom) continue;
+            if (!q) {
+                prefixMatches.push(o);
                 continue;
             }
-            result.push({
-                ...o,
-                itemClass: `sidebar-item ${o.name === this.selectedMetaObjectName ? 'selected' : ''}`
-            });
-            if (result.length >= 300) break;
+            if (o._nameLower.startsWith(q) || o._labelLower.startsWith(q) || (o._prefixLower && o._prefixLower === q)) {
+                prefixMatches.push(o);
+            } else if (
+                o._nameLower.includes(q) ||
+                o._labelLower.includes(q) ||
+                (o._prefixLower && o._prefixLower.includes(q))
+            ) {
+                otherMatches.push(o);
+            }
         }
-        this._filteredObjectsCache = {
-            allObjectsList: this.allObjectsList,
-            objectSearchTerm: this.objectSearchTerm,
-            objCustomOnly: this.objCustomOnly,
-            selectedMetaObjectName: this.selectedMetaObjectName,
-            result
-        };
-        return result;
+
+        const total = prefixMatches.length + otherMatches.length;
+        const maxVisible = Math.min(limit, total);
+        const visible = [];
+        for (let i = 0; i < prefixMatches.length && visible.length < maxVisible; i++) {
+            const o = prefixMatches[i];
+            visible.push({
+                name: o.name,
+                label: o.label,
+                keyPrefix: o.keyPrefix,
+                custom: o.custom,
+                itemClass: `sidebar-item ${o.name === selectedName ? 'selected' : ''}`
+            });
+        }
+        for (let i = 0; i < otherMatches.length && visible.length < maxVisible; i++) {
+            const o = otherMatches[i];
+            visible.push({
+                name: o.name,
+                label: o.label,
+                keyPrefix: o.keyPrefix,
+                custom: o.custom,
+                itemClass: `sidebar-item ${o.name === selectedName ? 'selected' : ''}`
+            });
+        }
+
+        this.totalMatchedObjectsCount = total;
+        this.filteredObjectsList = visible;
     }
 
     handleSelectMetadataObject(event) {
         const objName = event.currentTarget.dataset.name;
         if (!objName) return;
         this.selectedMetaObjectName = objName;
+        this.recomputeFilteredObjects();
         this.describeSelectedMetadataObject(objName);
     }
 
@@ -241,6 +420,7 @@ export default class SfMetadataExplorer extends LightningElement {
                 childRelationships,
                 recordTypes
             };
+            this.recomputeFilteredMetaFields();
         } catch (err) {
             if (seq === this._describeSeq) {
                 this.showToast('Metadata Describe Error', err.message || String(err), 'error');
@@ -276,20 +456,56 @@ export default class SfMetadataExplorer extends LightningElement {
     }
 
     handleMetaSubTabChange(event) {
-        this.metaSubTab = event.currentTarget.dataset.sub;
-    }
-    handleMetaFieldFilterChange(event) {
-        this.metaFieldFilter = event.target.value;
+        const nextSub = event.currentTarget.dataset.sub;
+        this.metaSubTab = nextSub;
+        if (nextSub === 'fields') {
+            this._syncMetaFieldFilterInput = true;
+        }
     }
 
-    get filteredMetaFields() {
-        if (!this.objectMetadata || !this.objectMetadata.fields) return [];
-        const cache = this._filteredMetaFieldsCache;
-        if (cache && cache.objectMetadata === this.objectMetadata && cache.metaFieldFilter === this.metaFieldFilter) {
-            return cache.result;
+    handleMetaFieldFilterChange(event) {
+        const val = event?.target?.value ?? '';
+        this._pendingMetaFieldFilter = val;
+        if (this._fieldFilterTimer) {
+            clearTimeout(this._fieldFilterTimer);
+            this._fieldFilterTimer = null;
+        }
+        if (val === '') {
+            this.applyMetaFieldFilter('');
+            return;
+        }
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        this._fieldFilterTimer = setTimeout(() => {
+            this._fieldFilterTimer = null;
+            this.applyMetaFieldFilter(this._pendingMetaFieldFilter);
+        }, FIELD_FILTER_DEBOUNCE_MS);
+    }
+
+    handleMetaFieldFilterKeyDown(event) {
+        if (event.key === 'Enter') {
+            if (this._fieldFilterTimer) {
+                clearTimeout(this._fieldFilterTimer);
+                this._fieldFilterTimer = null;
+            }
+            const val = event?.target?.value ?? this._pendingMetaFieldFilter;
+            this.applyMetaFieldFilter(val);
+        }
+    }
+
+    applyMetaFieldFilter(term) {
+        const next = typeof term === 'string' ? term : '';
+        this._pendingMetaFieldFilter = next;
+        this.metaFieldFilter = next;
+        this.recomputeFilteredMetaFields();
+    }
+
+    recomputeFilteredMetaFields() {
+        if (!this.objectMetadata || !this.objectMetadata.fields) {
+            this.filteredMetaFields = [];
+            return;
         }
         const q = (this.metaFieldFilter || '').trim().toLowerCase();
-        const result = !q
+        this.filteredMetaFields = !q
             ? this.objectMetadata.fields
             : this.objectMetadata.fields.filter((f) =>
                   f._searchText
@@ -300,12 +516,6 @@ export default class SfMetadataExplorer extends LightningElement {
                         (f.calculatedFormula && f.calculatedFormula.toLowerCase().includes(q)) ||
                         (f.picklistSummary && f.picklistSummary.toLowerCase().includes(q))
               );
-        this._filteredMetaFieldsCache = {
-            objectMetadata: this.objectMetadata,
-            metaFieldFilter: this.metaFieldFilter,
-            result
-        };
-        return result;
     }
 
     handleGenerateSoqlFromMetadata() {

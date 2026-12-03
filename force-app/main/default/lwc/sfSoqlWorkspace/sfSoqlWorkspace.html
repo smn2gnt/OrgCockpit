@@ -316,6 +316,17 @@
                                                 >
                                                     {scell.value}
                                                 </button>
+                                                <template lwc:if={isConsoleNavigation}>
+                                                    <button
+                                                        type="button"
+                                                        class="subtab-link-btn"
+                                                        data-id={scell.value}
+                                                        onclick={handleOpenRecordSubtab}
+                                                        title="Open record as Console Subtab"
+                                                    >
+                                                        &#8599;
+                                                    </button>
+                                                </template>
                                             </template>
                                             <template lwc:else>
                                                 <span class="mono">{scell.value}</span>
@@ -447,6 +458,17 @@
                                                 >
                                                     {cell.value}
                                                 </button>
+                                                <template lwc:if={isConsoleNavigation}>
+                                                    <button
+                                                        type="button"
+                                                        class="subtab-link-btn"
+                                                        data-id={cell.value}
+                                                        onclick={handleOpenRecordSubtab}
+                                                        title="Open record as Console Subtab"
+                                                    >
+                                                        &#8599;
+                                                    </button>
+                                                </template>
                                             </template>
                                             <template lwc:else>
                                                 <span class="mono" title={cell.value}>{cell.value}</span>

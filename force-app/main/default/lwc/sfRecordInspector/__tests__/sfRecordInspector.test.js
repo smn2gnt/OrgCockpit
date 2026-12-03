@@ -1,4 +1,5 @@
 import { createElement } from 'lwc';
+import { RefreshEventName } from 'lightning/refresh';
 import SfRecordInspector from 'c/sfRecordInspector';
 
 async function flushPromises(ticks = 6) {
@@ -154,5 +155,160 @@ describe('c-sf-record-inspector', () => {
 
         expect(restRequestFn.mock.calls.some(([p]) => p.startsWith('/query/?q='))).toBe(true);
         expect(el.shadowRoot.textContent).toContain('Fallback Account');
+    });
+
+    it('dispatches RefreshEvent and recordsmodified on inline save and opens Console Subtabs when enabled', async () => {
+        const describeWithOwner = {
+            ...ACCOUNT_DESCRIBE,
+            fields: [
+                ...ACCOUNT_DESCRIBE.fields,
+                {
+                    name: 'OwnerId',
+                    label: 'Owner ID',
+                    type: 'reference',
+                    relationshipName: 'Owner',
+                    updateable: false
+                }
+            ]
+        };
+        const restRequestFn = jest.fn(async (path, method = 'GET') => {
+            if (method === 'PATCH') return { body: null };
+            return {
+                body: {
+                    Id: '0015g00000ABCDEAA5',
+                    Name: 'Acme Corp',
+                    Industry: 'Tech',
+                    Active__c: true,
+                    OwnerId: '0055g00000OWNERAA1',
+                    Owner: { Name: 'Jane Admin' }
+                }
+            };
+        });
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.isConsoleNavigation = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(describeWithOwner);
+        el.restRequestFn = restRequestFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const refreshHandler = jest.fn();
+        const modifiedHandler = jest.fn();
+        const subtabHandler = jest.fn();
+        el.addEventListener(RefreshEventName, refreshHandler);
+        el.addEventListener('recordsmodified', modifiedHandler);
+        el.addEventListener('opensubtab', subtabHandler);
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+
+        // Reference field Subtab button dispatches opensubtab
+        const refSubtabBtn = el.shadowRoot.querySelector('button.subtab-btn[data-id="0055g00000OWNERAA1"]');
+        expect(refSubtabBtn).not.toBeNull();
+        refSubtabBtn.click();
+        expect(subtabHandler).toHaveBeenCalledTimes(1);
+        expect(subtabHandler.mock.calls[0][0].detail).toEqual({
+            recordId: '0055g00000OWNERAA1',
+            label: 'Jane Admin'
+        });
+
+        // Toolbar Open Subtab button dispatches opensubtab for current record
+        const toolbarSubtabBtn = el.shadowRoot.querySelector('lightning-button[data-action="open-current-subtab"]');
+        expect(toolbarSubtabBtn).not.toBeNull();
+        toolbarSubtabBtn.click();
+        expect(subtabHandler).toHaveBeenCalledTimes(2);
+        expect(subtabHandler.mock.calls[1][0].detail).toEqual({
+            recordId: '0015g00000ABCDEAA5',
+            label: 'Account'
+        });
+
+        // Inline edit + save dispatches RefreshEvent & recordsmodified
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+            b.textContent.includes('Inline Edit')
+        );
+        editBtn.click();
+        await flushPromises();
+
+        const nameInput = el.shadowRoot.querySelector('input.inline-input[data-field="Name"]');
+        nameInput.value = 'Acme Sync';
+        nameInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const saveBtn = Array.from(el.shadowRoot.querySelectorAll('lightning-button')).find(
+            (b) => b.label === 'Save Changes'
+        );
+        saveBtn.click();
+        await flushPromises(8);
+
+        expect(refreshHandler).toHaveBeenCalledTimes(1);
+        expect(modifiedHandler).toHaveBeenCalledTimes(1);
+        expect(modifiedHandler.mock.calls[0][0].detail).toEqual({
+            recordIds: ['0015g00000ABCDEAA5'],
+            objectName: 'Account',
+            action: 'update',
+            source: 'inspector'
+        });
+    });
+
+    it('loads open Console tabs into Diff Console Tabs workbench, compares side-by-side, toggles Changed Only, and swaps A/B', async () => {
+        const restRequestFn = jest.fn(async (path) => {
+            if (path.includes('0015g00000TAB01AA1')) {
+                return { body: { Id: '0015g00000TAB01AA1', Name: 'Acme West', Industry: 'Tech', Active__c: true } };
+            }
+            if (path.includes('0015g00000TAB02AA2')) {
+                return { body: { Id: '0015g00000TAB02AA2', Name: 'Acme East', Industry: 'Tech', Active__c: false } };
+            }
+            return { body: {} };
+        });
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.isConsoleNavigation = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(ACCOUNT_DESCRIBE);
+        el.restRequestFn = restRequestFn;
+        el.getConsoleTabsFn = jest.fn().mockResolvedValue([
+            {
+                tabId: 'ctab_1',
+                recordId: '0015g00000TAB01AA1',
+                objectApiName: 'Account',
+                title: 'Acme West',
+                isFocused: true
+            },
+            {
+                tabId: 'ctab_2',
+                recordId: '0015g00000TAB02AA2',
+                objectApiName: 'Account',
+                title: 'Acme East',
+                isFocused: false
+            }
+        ]);
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const diffBtn = el.shadowRoot.querySelector('lightning-button[data-action="diff-console-tabs"]');
+        expect(diffBtn).not.toBeNull();
+        diffBtn.click();
+        await flushPromises(12);
+
+        // Changed Only is active by default: Id, Name, Active__c changed (3 rows); Industry is same
+        expect(el.shadowRoot.textContent).toContain('3 changed');
+        expect(el.shadowRoot.textContent).toContain('1 same');
+        expect(el.shadowRoot.querySelectorAll('.diff-table tbody tr')).toHaveLength(3);
+
+        // Disable Changed Only -> shows all 4 fields
+        el.shadowRoot.querySelector('button[data-action="diff-changes-only"]').click();
+        await flushPromises();
+        expect(el.shadowRoot.querySelectorAll('.diff-table tbody tr')).toHaveLength(4);
+
+        // Swap A <-> B -> re-runs comparison with swapped record IDs
+        el.shadowRoot.querySelector('lightning-button[data-action="swap-diff"]').click();
+        await flushPromises(12);
+        const leftInput = el.shadowRoot.querySelector('input.diff-id-input-left');
+        const rightInput = el.shadowRoot.querySelector('input.diff-id-input-right');
+        expect(leftInput.value).toBe('0015g00000TAB02AA2');
+        expect(rightInput.value).toBe('0015g00000TAB01AA1');
     });
 });

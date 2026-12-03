@@ -1,6 +1,13 @@
 import { LightningElement, api, track } from 'lwc';
+import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
-import { copyTextToClipboard, downloadTextFile, isValidSalesforceId, to18CharId } from 'c/orgCockpitService';
+import {
+    copyTextToClipboard,
+    downloadTextFile,
+    isSameRecord,
+    isValidSalesforceId,
+    to18CharId
+} from 'c/orgCockpitService';
 import {
     SKIP_COLUMN_VALUE,
     UNMAPPED_COLUMN_VALUE,
@@ -72,6 +79,7 @@ export default class SfDataImport extends LightningElement {
 
     @api readOnlyMode = false;
     @api isProduction = false;
+    @api activeRecordId = '';
     @api allObjectsList = [];
     @api keyPrefixMap = {};
     @api restRequestFn;
@@ -1811,6 +1819,30 @@ export default class SfDataImport extends LightningElement {
 
             if (outcome.jobErrorMessage && outcome.jobState === 'Failed') {
                 this.importRunError = outcome.jobErrorMessage;
+            }
+
+            if (outcome.succeeded > 0) {
+                const succeededIds = (outcome.results || [])
+                    .filter((r) => r && r.status === 'Succeeded' && r.id)
+                    .map((r) => to18CharId(r.id) || r.id);
+                const affectedActiveRecord = Boolean(
+                    this.activeRecordId && succeededIds.some((id) => isSameRecord(id, this.activeRecordId))
+                );
+                if (affectedActiveRecord) {
+                    this.dispatchEvent(new RefreshEvent());
+                }
+                this.dispatchEvent(
+                    new CustomEvent('recordsmodified', {
+                        detail: {
+                            recordIds: succeededIds,
+                            objectName: this.importObjectName,
+                            action: this.importAction,
+                            succeededCount: outcome.succeeded,
+                            affectedActiveRecord,
+                            source: 'import'
+                        }
+                    })
+                );
             }
 
             if (outcome.stopped) {

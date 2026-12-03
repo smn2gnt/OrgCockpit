@@ -21,6 +21,9 @@
                     >
                         <lightning-icon icon-name="utility:apex" size="xx-small"></lightning-icon>
                         <span>{asyncTabLabel}</span>
+                        <template lwc:if={hasWatchedJobs}>
+                            <span class="watch-count-pill">{watchedJobsBadgeLabel}</span>
+                        </template>
                     </button>
                     <button
                         type="button"
@@ -432,17 +435,31 @@
                                             <td class="mono">{job.numberOfErrors}</td>
                                             <td class="mono">{job.durationLabel}</td>
                                             <td>
-                                                <template lwc:if={job.canAbort}>
-                                                    <button
-                                                        type="button"
-                                                        class="icon-btn danger"
-                                                        data-id={job.id}
-                                                        disabled={job.abortDisabled}
-                                                        onclick={handleAbortAsyncJob}
-                                                    >
-                                                        Abort
-                                                    </button>
-                                                </template>
+                                                <div class="toolbar-group">
+                                                    <template lwc:if={job.canWatch}>
+                                                        <button
+                                                            type="button"
+                                                            class={job.watchBtnClass}
+                                                            data-action="watch-job"
+                                                            data-id={job.id}
+                                                            title={job.watchTitle}
+                                                            onclick={handleToggleWatchJob}
+                                                        >
+                                                            {job.watchLabel}
+                                                        </button>
+                                                    </template>
+                                                    <template lwc:if={job.canAbort}>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn danger"
+                                                            data-id={job.id}
+                                                            disabled={job.abortDisabled}
+                                                            onclick={handleAbortAsyncJob}
+                                                        >
+                                                            Abort
+                                                        </button>
+                                                    </template>
+                                                </div>
                                             </td>
                                         </tr>
                                     </template>
@@ -468,15 +485,28 @@
                                     <span class={selectedAsyncJob.statusBadgeClass}>{selectedAsyncJob.status}</span>
                                 </div>
                             </div>
-                            <template lwc:if={selectedAsyncJob.canAbort}>
-                                <lightning-button
-                                    label="Abort Job"
-                                    variant="destructive"
-                                    icon-name="utility:close"
-                                    disabled={isSelectedAsyncAbortDisabled}
-                                    onclick={handleAbortAsyncJob}
-                                ></lightning-button>
-                            </template>
+                            <div class="toolbar-group">
+                                <template lwc:if={selectedAsyncJob.canWatch}>
+                                    <button
+                                        type="button"
+                                        class={selectedAsyncJob.watchBtnClass}
+                                        data-action="watch-job"
+                                        data-id={selectedAsyncJob.id}
+                                        onclick={handleToggleWatchJob}
+                                    >
+                                        {selectedAsyncJob.watchLabel}
+                                    </button>
+                                </template>
+                                <template lwc:if={selectedAsyncJob.canAbort}>
+                                    <lightning-button
+                                        label="Abort Job"
+                                        variant="destructive"
+                                        icon-name="utility:close"
+                                        disabled={isSelectedAsyncAbortDisabled}
+                                        onclick={handleAbortAsyncJob}
+                                    ></lightning-button>
+                                </template>
+                            </div>
                         </div>
 
                         <div class="detail-grid slds-m-bottom_small">

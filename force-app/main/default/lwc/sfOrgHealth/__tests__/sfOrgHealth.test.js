@@ -268,4 +268,62 @@ describe('c-sf-org-health', () => {
         await flushPromises(12);
         expect(el.restRequestFn).toHaveBeenCalledTimes(9);
     });
+
+    it('supports Watch/Unwatch on active jobs, polls watched jobs in background, and emits watchedjobfailed on failure', async () => {
+        jest.useFakeTimers();
+        let watchedFailed = false;
+        const el = createOrgHealth({ bridgeReady: true, isActiveTab: true }, (path) => {
+            if (path.startsWith('/query/?q=') && decodeURIComponent(path).includes('WHERE Id IN')) {
+                return {
+                    body: {
+                        records: [
+                            {
+                                ...SAMPLE_ASYNC_JOBS[0],
+                                Status: watchedFailed ? 'Failed' : 'Processing',
+                                NumberOfErrors: watchedFailed ? 2 : 0,
+                                ExtendedStatus: watchedFailed ? 'System.LimitException: Too many SOQL queries: 101' : ''
+                            }
+                        ]
+                    }
+                };
+            }
+            return undefined;
+        });
+        await flushPromises(12);
+
+        const failedAlerts = [];
+        el.addEventListener('watchedjobfailed', (e) => failedAlerts.push(e.detail));
+
+        // Switch to Async section and watch Processing job 7070I0000000001AAA
+        el.shadowRoot.querySelector('button[data-section="async"]').click();
+        await flushPromises();
+
+        const watchBtn = el.shadowRoot.querySelector('button[data-action="watch-job"][data-id="7070I0000000001AAA"]');
+        expect(watchBtn).not.toBeNull();
+        expect(watchBtn.textContent.trim()).toBe('Watch');
+        watchBtn.click();
+        await flushPromises();
+        expect(watchBtn.textContent.trim()).toBe('Watching');
+
+        // Navigate away from Org Health tab -> watched job still polls in background
+        el.isActiveTab = false;
+        await flushPromises();
+
+        watchedFailed = true;
+        jest.advanceTimersByTime(15000);
+        await flushPromises(12);
+
+        expect(failedAlerts).toHaveLength(1);
+        expect(failedAlerts[0]).toMatchObject({
+            jobId: '7070I0000000001AAA',
+            className: 'AccountSyncBatch',
+            status: 'Failed',
+            numberOfErrors: 2
+        });
+
+        // focusAsyncJob switches back to Async section and selects the job
+        el.focusAsyncJob('7070I0000000001AAA');
+        await flushPromises();
+        expect(el.shadowRoot.querySelector('.error-trace-box').textContent).toContain('Too many SOQL queries');
+    });
 });

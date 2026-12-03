@@ -12,6 +12,7 @@ import {
     getValueByDotPath,
     hydrateFormValuesFromPayload,
     isEmpContextFallbackError,
+    isTransientEmpReconnectError,
     normalizeChannelPath,
     normalizeEmpMessage,
     validateFilterExpression
@@ -91,6 +92,54 @@ describe('eventStreamHelper', () => {
         expect(isEmpContextFallbackError(new Error('Invalid or missing onMessageCallback `undefined`'))).toBe(true);
         expect(isEmpContextFallbackError(new Error('Not supported in popped-out utility item'))).toBe(true);
         expect(isEmpContextFallbackError(new Error('400::Channel does not exist'))).toBe(false);
+    });
+
+    it('detects transient Bayeux reconnect errors without hiding terminal failures', () => {
+        expect(
+            isTransientEmpReconnectError({
+                error: '403::Unknown client',
+                channel: '/meta/connect',
+                advice: { reconnect: 'handshake' }
+            })
+        ).toBe(true);
+        expect(
+            isTransientEmpReconnectError({
+                error: '402::Unknown client',
+                advice: { reconnect: 'handshake' }
+            })
+        ).toBe(true);
+        expect(
+            isTransientEmpReconnectError({
+                error: 'Timeout',
+                channel: '/meta/connect',
+                advice: { reconnect: 'retry' }
+            })
+        ).toBe(true);
+
+        expect(
+            isTransientEmpReconnectError({
+                error: '403::Unknown client',
+                channel: '/meta/connect',
+                advice: { reconnect: 'none' }
+            })
+        ).toBe(false);
+        expect(
+            isTransientEmpReconnectError({
+                error: '403::BAYEUX_BROWSER missing',
+                channel: '/meta/connect',
+                advice: { reconnect: 'handshake' }
+            })
+        ).toBe(false);
+        expect(
+            isTransientEmpReconnectError({
+                error: 'Organization total events daily limit exceeded',
+                channel: '/meta/connect',
+                advice: { reconnect: 'handshake' }
+            })
+        ).toBe(false);
+        expect(isTransientEmpReconnectError({ error: '403::Handshake failed' })).toBe(false);
+        expect(isTransientEmpReconnectError('Connection lost')).toBe(false);
+        expect(isTransientEmpReconnectError(null)).toBe(false);
     });
 
     it('normalizes Platform Event, CDC, and PushTopic messages', () => {

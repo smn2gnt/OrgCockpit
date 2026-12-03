@@ -1,11 +1,15 @@
 import { createElement } from 'lwc';
 import { subscribe } from 'lightning/empApi';
 import { emitPageReference, mockNavigate } from 'lightning/navigation';
-import { EnclosingUtilityId, getInfo, minimize, updatePanel } from 'lightning/platformUtilityBarApi';
+import { EnclosingUtilityId, getInfo, minimize, updatePanel, updateUtility } from 'lightning/platformUtilityBarApi';
 import {
     EnclosingTabId,
     IsConsoleNavigation,
+    getAllTabInfo,
     getFocusedTabInfo,
+    openSubtab,
+    openTab,
+    refreshTab,
     setTabIcon,
     setTabLabel
 } from 'lightning/platformWorkspaceApi';
@@ -170,11 +174,17 @@ describe('c-org-cockpit-console (authorized)', () => {
         IsConsoleNavigation.emit(false);
         emitPageReference({ state: {}, attributes: {} });
         updatePanel.mockClear();
+        updateUtility.mockClear();
         minimize.mockClear();
         getInfo.mockReset();
         getInfo.mockResolvedValue({ panelWidth: 1150, panelHeight: 680 });
+        getAllTabInfo.mockReset();
+        getAllTabInfo.mockResolvedValue([]);
         getFocusedTabInfo.mockReset();
         getFocusedTabInfo.mockResolvedValue(null);
+        openSubtab.mockClear();
+        openTab.mockClear();
+        refreshTab.mockClear();
         setTabLabel.mockClear();
         setTabIcon.mockClear();
         mockNavigate.mockClear();
@@ -1798,5 +1808,236 @@ describe('c-org-cockpit-console (authorized)', () => {
             addSpy.mockRestore();
             removeSpy.mockRestore();
         }
+    });
+
+    it('highlights Utility Bar via updateUtility on stream error, watched job failure, and ApexLog exception, and jumps/dismisses cleanly', async () => {
+        let logPollCount = 0;
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises();
+
+        EnclosingUtilityId.emit('util_telemetry_1');
+        setupMockBridge(element, (payload) => {
+            const path = payload.path || '';
+            if (path.startsWith('/tooling/query/?q=') && decodeURIComponent(path).includes('FROM ApexLog')) {
+                logPollCount++;
+                if (logPollCount === 1) {
+                    return {
+                        body: {
+                            records: [
+                                {
+                                    Id: '07L000000000001AAA',
+                                    LogUserId: '0050I00000ADMINAAA',
+                                    Operation: 'Apex',
+                                    Status: 'Success',
+                                    StartTime: '2026-12-01T10:00:00.000Z'
+                                }
+                            ]
+                        }
+                    };
+                }
+                return {
+                    body: {
+                        records: [
+                            {
+                                Id: '07L000000000002AAA',
+                                LogUserId: '0050I00000ADMINAAA',
+                                Operation: 'OrderTrigger',
+                                Status: 'System.NullPointerException: Attempt to de-reference a null object',
+                                StartTime: '2026-12-01T10:01:00.000Z'
+                            }
+                        ]
+                    }
+                };
+            }
+            if (path === '/tooling/sobjects/ApexLog/07L000000000002AAA/Body') {
+                return { body: '55.0 APEX_CODE,DEBUG\nFATAL_ERROR|System.NullPointerException' };
+            }
+            return undefined;
+        });
+        await flushPromises(8);
+
+        // 1. Stream error updates Utility Bar
+        const streamer = element.shadowRoot.querySelector('c-sf-event-streamer');
+        streamer.dispatchEvent(
+            new CustomEvent('streamerror', {
+                detail: { message: 'Handshake timeout', channel: '/event/Order__e', source: 'emp' }
+            })
+        );
+        await flushPromises();
+
+        expect(updateUtility).toHaveBeenLastCalledWith('util_telemetry_1', {
+            label: 'OrgCockpit • Stream Error',
+            icon: 'setup_assistant_guide',
+            iconVariant: 'error',
+            highlighted: true
+        });
+
+        // 2. Watched async job failure adds second alert
+        const orgHealth = element.shadowRoot.querySelector('c-sf-org-health');
+        orgHealth.dispatchEvent(
+            new CustomEvent('watchedjobfailed', {
+                detail: {
+                    jobId: '7070I0000000009AAA',
+                    jobType: 'BatchApex',
+                    className: 'BillingBatch',
+                    status: 'Failed',
+                    extendedStatus: 'Too many DML statements'
+                }
+            })
+        );
+        await flushPromises();
+
+        expect(updateUtility).toHaveBeenLastCalledWith('util_telemetry_1', {
+            label: 'OrgCockpit (2 Alerts)',
+            icon: 'setup_assistant_guide',
+            iconVariant: 'error',
+            highlighted: true
+        });
+
+        // 3. First checkMyExceptionLogs seeds baseline; second detects unhandled exception
+        await element.checkMyExceptionLogs();
+        expect(element.shadowRoot.querySelector('.telemetry-alert-banner').textContent).toContain('2 ALERT');
+
+        await element.checkMyExceptionLogs();
+        await flushPromises();
+
+        expect(updateUtility).toHaveBeenLastCalledWith('util_telemetry_1', {
+            label: 'OrgCockpit (3 Alerts)',
+            icon: 'setup_assistant_guide',
+            iconVariant: 'error',
+            highlighted: true
+        });
+        expect(element.shadowRoot.querySelector('.telemetry-alert-banner').textContent).toContain(
+            'Unhandled Apex Exception'
+        );
+
+        // Clicking Open Log jumps to Logs tab, loads the ApexLog body, and pops the alert
+        element.shadowRoot.querySelector('button[data-action="open-telemetry-alert"]').click();
+        await flushPromises(8);
+        expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="logs"].active')).not.toBeNull();
+        expect(updateUtility).toHaveBeenLastCalledWith('util_telemetry_1', {
+            label: 'OrgCockpit (2 Alerts)',
+            icon: 'setup_assistant_guide',
+            iconVariant: 'error',
+            highlighted: true
+        });
+
+        // Dismiss All clears remaining alerts and resets Utility Bar highlight
+        element.shadowRoot.querySelector('button[data-action="dismiss-telemetry-alerts"]').click();
+        await flushPromises();
+        expect(element.shadowRoot.querySelector('.telemetry-alert-banner')).toBeNull();
+        expect(updateUtility).toHaveBeenLastCalledWith('util_telemetry_1', {
+            label: 'OrgCockpit',
+            icon: 'setup_assistant_guide',
+            iconVariant: '',
+            highlighted: false
+        });
+    });
+
+    it('opens Console Subtabs with parentTabId resolution, refreshes matching tabs on recordsmodified, and launches Diff Console Tabs', async () => {
+        getFocusedTabInfo.mockResolvedValue({
+            tabId: 'ctab_sub_9',
+            parentTabId: 'ctab_primary_1',
+            isSubtab: true
+        });
+        getAllTabInfo.mockResolvedValue([
+            {
+                tabId: 'ctab_primary_1',
+                title: 'Acme West',
+                recordId: '0015g00000TAB01AA1',
+                objectApiName: 'Account',
+                focused: true,
+                subtabs: [
+                    {
+                        tabId: 'ctab_sub_2',
+                        parentTabId: 'ctab_primary_1',
+                        isSubtab: true,
+                        title: 'Acme East',
+                        recordId: '0015g00000TAB02AA2',
+                        objectApiName: 'Account',
+                        focused: false
+                    }
+                ]
+            }
+        ]);
+
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises();
+        IsConsoleNavigation.emit(true);
+
+        setupMockBridge(element, (payload) => {
+            const path = payload.path || '';
+            if (path.includes('0015g00000TAB01AA1')) {
+                return { body: { Id: '0015g00000TAB01AA1', Name: 'Acme West', Industry: 'Tech' } };
+            }
+            if (path.includes('0015g00000TAB02AA2')) {
+                return { body: { Id: '0015g00000TAB02AA2', Name: 'Acme East', Industry: 'Energy' } };
+            }
+            return undefined;
+        });
+        await flushPromises(8);
+
+        // 1. Inspector opensubtab uses resolved primary parentTabId when focused tab is a subtab
+        const inspector = element.shadowRoot.querySelector('c-sf-record-inspector');
+        inspector.dispatchEvent(
+            new CustomEvent('opensubtab', {
+                detail: { recordId: '0015g00000TAB02AA2', label: 'Acme East' }
+            })
+        );
+        await flushPromises();
+        expect(openSubtab).toHaveBeenCalledWith('ctab_primary_1', {
+            recordId: '0015g00000TAB02AA2',
+            focus: true,
+            label: 'Acme East'
+        });
+
+        // 2. recordsmodified refreshes matching Console tabs via refreshTab
+        inspector.dispatchEvent(
+            new CustomEvent('recordsmodified', {
+                detail: {
+                    recordIds: ['0015g00000TAB02AA2'],
+                    objectName: 'Account',
+                    action: 'update',
+                    source: 'inspector'
+                }
+            })
+        );
+        await flushPromises();
+        expect(refreshTab).toHaveBeenCalledWith('ctab_sub_2', { includeAllSubtabs: false });
+
+        // 3. Command Palette diff-console-tabs opens Diff workbench populated with open Console tabs
+        element.shadowRoot.querySelector('button.header-global-search').click();
+        await flushPromises();
+        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        palette.dispatchEvent(new CustomEvent('executecommand', { detail: { type: 'diff-console-tabs' } }));
+        await flushPromises(14);
+
+        expect(inspector.shadowRoot.querySelector('.diff-panel-card')).not.toBeNull();
+        expect(inspector.shadowRoot.textContent).toContain('2 open record tab(s)');
+        expect(inspector.shadowRoot.textContent).toContain('Acme West');
+        expect(inspector.shadowRoot.textContent).toContain('Acme East');
+
+        // 4. Outside Console navigation, opensubtab falls back to NavigationMixin
+        IsConsoleNavigation.emit(false);
+        await flushPromises();
+        inspector.dispatchEvent(
+            new CustomEvent('opensubtab', {
+                detail: { recordId: '0015g00000TAB01AA1' }
+            })
+        );
+        await flushPromises();
+        expect(mockNavigate).toHaveBeenCalledWith({
+            type: 'standard__recordPage',
+            attributes: {
+                recordId: '0015g00000TAB01AA1',
+                actionName: 'view'
+            }
+        });
     });
 });

@@ -1,4 +1,5 @@
 import { LightningElement, api, track } from 'lwc';
+import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import USER_ID from '@salesforce/user/Id';
 import {
@@ -6,7 +7,8 @@ import {
     coerceValueForFieldType,
     copyTextToClipboard,
     downloadTextFile,
-    isValidSalesforceId
+    isValidSalesforceId,
+    to18CharId
 } from 'c/orgCockpitService';
 import { updateSoqlAutocomplete } from './soqlAutocomplete';
 import { makeSuggestion } from './soqlSuggestions';
@@ -20,6 +22,7 @@ export default class SfSoqlWorkspace extends LightningElement {
     @api bridgeReady = false;
     @api readOnlyMode = false;
     @api isProduction = false;
+    @api isConsoleNavigation = false;
     @api allObjectsList = [];
     @api orgInfo = {};
     @api restRequestFn;
@@ -983,6 +986,13 @@ export default class SfSoqlWorkspace extends LightningElement {
         this.dispatchEvent(new CustomEvent('inspectrecord', { detail: { recordId: targetId } }));
     }
 
+    handleOpenRecordSubtab(event) {
+        event.stopPropagation();
+        const targetId = event.currentTarget.dataset.id;
+        if (!targetId || !isValidSalesforceId(targetId)) return;
+        this.dispatchEvent(new CustomEvent('opensubtab', { detail: { recordId: to18CharId(targetId) } }));
+    }
+
     // --- Child Subquery Drawer ---
 
     get hasActiveSubqueryModal() {
@@ -1193,6 +1203,17 @@ export default class SfSoqlWorkspace extends LightningElement {
                         }
                     };
                 });
+                this.dispatchEvent(new RefreshEvent());
+                this.dispatchEvent(
+                    new CustomEvent('recordsmodified', {
+                        detail: {
+                            recordIds: Array.from(savedPayloadsById.keys()),
+                            objectName: this.detectedFromObject || '',
+                            action: 'update',
+                            source: 'soql'
+                        }
+                    })
+                );
             }
 
             this.dirtyGridEdits = remainingDirty;
@@ -1259,6 +1280,17 @@ export default class SfSoqlWorkspace extends LightningElement {
                 'DELETE'
             );
             this.queryRows = this.queryRows.filter((r) => r._recordId !== recId);
+            this.dispatchEvent(new RefreshEvent());
+            this.dispatchEvent(
+                new CustomEvent('recordsmodified', {
+                    detail: {
+                        recordIds: [recId],
+                        objectName: sobjectType,
+                        action: 'delete',
+                        source: 'soql'
+                    }
+                })
+            );
             this.showToast('Record Deleted', `Deleted ${sobjectType} (${recId}).`, 'success');
         } catch (err) {
             this.showToast('Delete Failed', err.message || String(err), 'error');

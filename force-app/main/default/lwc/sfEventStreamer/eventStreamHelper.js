@@ -208,6 +208,34 @@ export function isEmpContextFallbackError(error) {
     return /onMessageCallback|not supported|pop[- ]?out|emp api.*disabled|not enabled|incompatible receiver/i.test(msg);
 }
 
+export function isTransientEmpReconnectError(error) {
+    if (!error || typeof error !== 'object') return false;
+    const adviceReconnect =
+        error.advice && typeof error.advice.reconnect === 'string' ? error.advice.reconnect.trim().toLowerCase() : '';
+    if (adviceReconnect === 'none') return false;
+
+    const channel = typeof error.channel === 'string' ? error.channel.trim() : '';
+    const errText =
+        typeof error.error === 'string'
+            ? error.error
+            : error.error && typeof error.error === 'object' && typeof error.error.message === 'string'
+              ? error.error.message
+              : typeof error.message === 'string'
+                ? error.message
+                : '';
+
+    if (/BAYEUX_BROWSER|limit exceeded|invalid session|authentication/i.test(errText)) {
+        return false;
+    }
+    if (channel === '/meta/connect' && (adviceReconnect === 'handshake' || adviceReconnect === 'retry')) {
+        return true;
+    }
+    if (/40[23]::Unknown client|Unknown client/i.test(errText) && adviceReconnect === 'handshake') {
+        return true;
+    }
+    return false;
+}
+
 function formatPreviewValue(val) {
     if (val === null) return 'null';
     if (val === undefined) return 'undefined';

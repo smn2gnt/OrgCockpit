@@ -1,6 +1,6 @@
 import { LightningElement, api, track } from 'lwc';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
-import { copyTextToClipboard, downloadTextFile } from 'c/orgCockpitService';
+import { copyTextToClipboard, downloadTextFile, isValidSalesforceId, to18CharId } from 'c/orgCockpitService';
 import {
     DEFAULT_CRITICAL_THRESHOLD,
     DEFAULT_WARN_THRESHOLD,
@@ -15,10 +15,15 @@ import {
     parseOrgLimits
 } from './orgHealthHelper';
 
-const ASYNC_APEX_JOB_QUERY =
+const ASYNC_APEX_JOB_SELECT =
     'SELECT Id, JobType, Status, ApexClassId, ApexClass.Name, MethodName, JobItemsProcessed, TotalJobItems, ' +
     'NumberOfErrors, ExtendedStatus, CreatedDate, CompletedDate, CreatedById, CreatedBy.Name, ParentJobId, ' +
-    'LastProcessed, LastProcessedOffset FROM AsyncApexJob ORDER BY CreatedDate DESC LIMIT 200';
+    'LastProcessed, LastProcessedOffset FROM AsyncApexJob';
+
+const ASYNC_APEX_JOB_QUERY = `${ASYNC_APEX_JOB_SELECT} ORDER BY CreatedDate DESC LIMIT 200`;
+
+const WATCHED_JOB_POLL_MS = 15000;
+const TERMINAL_ASYNC_STATUSES = new Set(['Completed', 'Failed', 'Aborted']);
 
 const CRON_TRIGGER_QUERY =
     'SELECT Id, CronJobDetailId, CronJobDetail.Name, CronJobDetail.JobType, State, CronExpression, ' +
@@ -69,6 +74,8 @@ export default class SfOrgHealth extends LightningElement {
     _isDisconnected = false;
     _refreshSeq = 0;
     _pollTimer = null;
+    _watchedPollTimer = null;
+    _alertedFailedJobIds = new Set();
     _filteredLimitsCache = null;
     _filteredAsyncCache = null;
     _filteredCronCache = null;
@@ -89,6 +96,7 @@ export default class SfOrgHealth extends LightningElement {
         if (becameReady) {
             this.maybeInitialLoad();
             this.syncAutoRefreshTimer();
+            this.syncWatchedJobTimer();
         }
     }
 
@@ -137,6 +145,7 @@ export default class SfOrgHealth extends LightningElement {
     asyncErrorsOnly = false;
     hideBatchWorkers = false;
     selectedAsyncJobId = '';
+    @track watchedJobIds = [];
 
     // CronTrigger State
     rawCronRecords = [];
@@ -160,6 +169,10 @@ export default class SfOrgHealth extends LightningElement {
     disconnectedCallback() {
         this._isDisconnected = true;
         this.stopAutoRefresh();
+        if (this._watchedPollTimer) {
+            clearInterval(this._watchedPollTimer);
+            this._watchedPollTimer = null;
+        }
     }
 
     @api
@@ -167,6 +180,15 @@ export default class SfOrgHealth extends LightningElement {
         if (section === 'limits' || section === 'async' || section === 'scheduled') {
             this.activeSection = section;
         }
+        this.maybeInitialLoad();
+    }
+
+    @api
+    focusAsyncJob(jobId) {
+        if (!jobId) return;
+        const id18 = isValidSalesforceId(jobId) ? to18CharId(jobId) : String(jobId).trim();
+        this.activeSection = 'async';
+        this.selectedAsyncJobId = id18;
         this.maybeInitialLoad();
     }
 
@@ -343,6 +365,103 @@ export default class SfOrgHealth extends LightningElement {
         if (!stillExists) {
             this.selectedAsyncJobId = this.asyncData.jobs.length > 0 ? this.asyncData.jobs[0].id : '';
         }
+        this.checkWatchedJobFailures();
+    }
+
+    syncWatchedJobTimer() {
+        if (this._watchedPollTimer) {
+            clearInterval(this._watchedPollTimer);
+            this._watchedPollTimer = null;
+        }
+        if (this._isDisconnected || !this._bridgeReady || this.watchedJobIds.length === 0) {
+            return;
+        }
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        this._watchedPollTimer = setInterval(() => {
+            this.pollWatchedJobs();
+        }, WATCHED_JOB_POLL_MS);
+    }
+
+    async pollWatchedJobs() {
+        if (this._isDisconnected || !this._bridgeReady || typeof this.restRequestFn !== 'function') return;
+        const validIds = this.watchedJobIds
+            .map((id) => (isValidSalesforceId(id) ? to18CharId(id) : ''))
+            .filter(Boolean);
+        if (validIds.length === 0) return;
+
+        const idListLiteral = validIds.map((id) => `'${id}'`).join(',');
+        const query = `${ASYNC_APEX_JOB_SELECT} WHERE Id IN (${idListLiteral})`;
+        try {
+            const res = await this.restRequestFn(`/query/?q=${encodeURIComponent(query)}`, 'GET', null, 'json', {
+                cancelKey: 'org_health_watched_jobs'
+            });
+            if (this._isDisconnected) return;
+            const updatedRecords = (res && res.body && res.body.records) || [];
+            if (updatedRecords.length === 0) return;
+
+            const updatedById = new Map();
+            updatedRecords.forEach((rec) => {
+                if (rec && rec.Id) {
+                    updatedById.set(to18CharId(rec.Id) || rec.Id, rec);
+                }
+            });
+
+            const merged = [];
+            const seen = new Set();
+            (this.rawAsyncRecords || []).forEach((rec) => {
+                const key = rec && rec.Id ? to18CharId(rec.Id) || rec.Id : '';
+                if (key && updatedById.has(key)) {
+                    merged.push(updatedById.get(key));
+                    seen.add(key);
+                } else if (rec) {
+                    merged.push(rec);
+                    if (key) seen.add(key);
+                }
+            });
+            updatedById.forEach((rec, key) => {
+                if (!seen.has(key)) {
+                    merged.unshift(rec);
+                }
+            });
+
+            this.rawAsyncRecords = merged;
+            this.recomputeAsyncJobs();
+            this.emitHealthStatus();
+
+            const terminalIds = new Set(
+                this.asyncData.jobs.filter((j) => TERMINAL_ASYNC_STATUSES.has(j.status)).map((j) => j.id)
+            );
+            const remaining = this.watchedJobIds.filter((id) => !terminalIds.has(id));
+            if (remaining.length !== this.watchedJobIds.length) {
+                this.watchedJobIds = remaining;
+                this.syncWatchedJobTimer();
+            }
+        } catch {
+            // Ignore transient watched-job background poll errors
+        }
+    }
+
+    checkWatchedJobFailures() {
+        if (!this.watchedJobIds.length) return;
+        const watchedSet = new Set(this.watchedJobIds);
+        this.asyncData.jobs.forEach((job) => {
+            if (!watchedSet.has(job.id) || this._alertedFailedJobIds.has(job.id)) return;
+            const isFailure = job.status === 'Failed' || (job.status === 'Completed' && job.numberOfErrors > 0);
+            if (!isFailure) return;
+            this._alertedFailedJobIds.add(job.id);
+            this.dispatchEvent(
+                new CustomEvent('watchedjobfailed', {
+                    detail: {
+                        jobId: job.id,
+                        jobType: job.jobType,
+                        className: job.displayTitle,
+                        status: job.status,
+                        extendedStatus: job.extendedStatus || '',
+                        numberOfErrors: job.numberOfErrors || 0
+                    }
+                })
+            );
+        });
     }
 
     recomputeCronJobs() {
@@ -403,6 +522,15 @@ export default class SfOrgHealth extends LightningElement {
     }
     get asyncTabLabel() {
         return `Async Apex Jobs (${this.asyncData.summary.total})`;
+    }
+    get watchedJobsCount() {
+        return this.watchedJobIds.length;
+    }
+    get hasWatchedJobs() {
+        return this.watchedJobIds.length > 0;
+    }
+    get watchedJobsBadgeLabel() {
+        return `${this.watchedJobIds.length} watched`;
     }
     get scheduledTabLabel() {
         return `Scheduled Jobs (${this.cronData.summary.total})`;
@@ -687,6 +815,7 @@ export default class SfOrgHealth extends LightningElement {
 
     get filteredAsyncJobs() {
         const abortLocked = this.readOnlyMode || Boolean(this.abortingJobId);
+        const watchedKey = this.watchedJobIds.join(',');
         const cache = this._filteredAsyncCache;
         if (
             cache &&
@@ -697,21 +826,33 @@ export default class SfOrgHealth extends LightningElement {
             cache.asyncErrorsOnly === this.asyncErrorsOnly &&
             cache.hideBatchWorkers === this.hideBatchWorkers &&
             cache.selectedAsyncJobId === this.selectedAsyncJobId &&
-            cache.abortLocked === abortLocked
+            cache.abortLocked === abortLocked &&
+            cache.watchedKey === watchedKey
         ) {
             return cache.result;
         }
+        const watchedSet = new Set(this.watchedJobIds);
         const result = filterAsyncJobs(this.asyncData.jobs, {
             searchTerm: this.asyncSearchTerm,
             jobType: this.asyncJobTypeFilter,
             status: this.asyncStatusFilter,
             errorsOnly: this.asyncErrorsOnly,
             hideBatchWorkers: this.hideBatchWorkers
-        }).map((job) => ({
-            ...job,
-            rowClass: `health-row ${job.id === this.selectedAsyncJobId ? 'selected' : ''}`,
-            abortDisabled: abortLocked
-        }));
+        }).map((job) => {
+            const isWatched = watchedSet.has(job.id);
+            return {
+                ...job,
+                rowClass: `health-row ${job.id === this.selectedAsyncJobId ? 'selected' : ''}`,
+                abortDisabled: abortLocked,
+                isWatched,
+                canWatch: job.isActive || job.isHolding || isWatched,
+                watchLabel: isWatched ? 'Watching' : 'Watch',
+                watchBtnClass: `icon-btn watch-btn ${isWatched ? 'active' : ''}`,
+                watchTitle: isWatched
+                    ? 'Stop watching this job for background failure alerts'
+                    : 'Watch this job in the background and alert on failure'
+            };
+        });
         this._filteredAsyncCache = {
             asyncData: this.asyncData,
             asyncSearchTerm: this.asyncSearchTerm,
@@ -721,6 +862,7 @@ export default class SfOrgHealth extends LightningElement {
             hideBatchWorkers: this.hideBatchWorkers,
             selectedAsyncJobId: this.selectedAsyncJobId,
             abortLocked,
+            watchedKey,
             result
         };
         return result;
@@ -736,7 +878,16 @@ export default class SfOrgHealth extends LightningElement {
 
     get selectedAsyncJob() {
         if (!this.selectedAsyncJobId) return null;
-        return this.asyncData.jobs.find((j) => j.id === this.selectedAsyncJobId) || null;
+        const job = this.asyncData.jobs.find((j) => j.id === this.selectedAsyncJobId);
+        if (!job) return null;
+        const isWatched = this.watchedJobIds.includes(job.id);
+        return {
+            ...job,
+            isWatched,
+            canWatch: job.isActive || job.isHolding || isWatched,
+            watchLabel: isWatched ? 'Watching' : 'Watch',
+            watchBtnClass: `icon-btn watch-btn ${isWatched ? 'active' : ''}`
+        };
     }
 
     get hasSelectedAsyncJob() {
@@ -783,6 +934,20 @@ export default class SfOrgHealth extends LightningElement {
         if (jobId) {
             this.selectedAsyncJobId = jobId;
         }
+    }
+
+    handleToggleWatchJob(event) {
+        event.stopPropagation();
+        const rawId = event.currentTarget.dataset.id || (this.selectedAsyncJob && this.selectedAsyncJob.id);
+        if (!rawId) return;
+        const jobId = isValidSalesforceId(rawId) ? to18CharId(rawId) : String(rawId).trim();
+        if (this.watchedJobIds.includes(jobId)) {
+            this.watchedJobIds = this.watchedJobIds.filter((id) => id !== jobId);
+        } else {
+            this._alertedFailedJobIds.delete(jobId);
+            this.watchedJobIds = [...this.watchedJobIds, jobId];
+        }
+        this.syncWatchedJobTimer();
     }
 
     handleCopyTextValue(event) {

@@ -17,6 +17,7 @@ import {
     generateSampleValuesForFields,
     hydrateFormValuesFromPayload,
     isEmpContextFallbackError,
+    isTransientEmpReconnectError,
     normalizeChannelPath,
     normalizeEmpMessage,
     validateFilterExpression
@@ -209,14 +210,24 @@ export default class SfEventStreamer extends LightningElement {
         return this._empInitPromise;
     }
 
+    hasActiveOrPendingEmpSubscriptions() {
+        return (
+            this._pendingSubscribeChannels.size > 0 ||
+            this.activeSubscriptions.some((sub) => sub && sub.transport !== 'bridge_cometd')
+        );
+    }
+
     async initEmpApi() {
         try {
             if (typeof onError === 'function') {
                 Promise.resolve(
                     onError((error) => {
-                        if (!this._isDisconnected) {
-                            this.empErrorMessage = formatEmpError(error);
-                        }
+                        if (this._isDisconnected) return;
+                        if (!this.hasActiveOrPendingEmpSubscriptions()) return;
+                        if (isTransientEmpReconnectError(error)) return;
+                        const formatted = formatEmpError(error);
+                        this.empErrorMessage = formatted;
+                        this.emitStreamError({ message: formatted, source: 'emp' });
                     })
                 ).catch(() => {});
             }
@@ -246,8 +257,10 @@ export default class SfEventStreamer extends LightningElement {
 
     @api
     receiveBridgeError(error) {
-        if (this._isDisconnected) return;
-        this.empErrorMessage = formatEmpError(error);
+        if (this._isDisconnected || isTransientEmpReconnectError(error)) return;
+        const formatted = formatEmpError(error);
+        this.empErrorMessage = formatted;
+        this.emitStreamError({ message: formatted, source: 'bridge_cometd' });
     }
 
     @api
@@ -724,6 +737,7 @@ export default class SfEventStreamer extends LightningElement {
                     ' (Tip: Native EMP API is unsupported in popped-out Utility Bar windows; dock the Utility Bar or click "Full Screen Tab" in the header.)';
             }
             this.empErrorMessage = msg;
+            this.emitStreamError({ message: msg, channel, source: 'subscribe' });
             this.showToast('Subscription Failed', msg, 'error');
         } finally {
             this.isSubscribing = false;
@@ -788,6 +802,27 @@ export default class SfEventStreamer extends LightningElement {
             }
         }
         this.emitStreamStatus();
+        if (/^GAP/i.test(normalized.changeType || '')) {
+            this.emitStreamError({
+                message: `${normalized.changeType} received on ${normalized.channel}`,
+                channel: normalized.channel,
+                source: 'cdc_gap',
+                eventId: normalized.id
+            });
+        }
+    }
+
+    emitStreamError({ message, channel = '', source = 'emp', eventId = '' }) {
+        this.dispatchEvent(
+            new CustomEvent('streamerror', {
+                detail: {
+                    message: message || 'Streaming error occurred.',
+                    channel,
+                    source,
+                    eventId
+                }
+            })
+        );
     }
 
     emitStreamStatus() {

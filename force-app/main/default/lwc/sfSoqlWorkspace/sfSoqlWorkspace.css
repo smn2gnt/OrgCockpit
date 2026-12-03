@@ -383,6 +383,24 @@
     font-weight: 600;
 }
 
+.subtab-link-btn {
+    margin-left: 0.3rem;
+    padding: 0.04rem 0.32rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.2;
+    border-radius: 3px;
+    border: 1px solid var(--sfdt-border-neutral, #d1d5db);
+    background: var(--sfdt-bg-subtle, #f8fafc);
+    color: var(--sfdt-text-brand, #0176d3);
+    cursor: pointer;
+}
+
+.subtab-link-btn:hover {
+    background: var(--sfdt-info-soft-bg, #eff6ff);
+    border-color: var(--sfdt-border-brand, #0176d3);
+}
+
 .subquery-badge-btn {
     background: var(--sfdt-info-soft-bg, #eff6ff);
     border: 1px solid var(--sfdt-info-border, #93c5fd);

@@ -3,19 +3,19 @@
         <div class="split-layout">
             <div class="panel-card">
                 <div class="slds-m-bottom_small">
-                    <lightning-input
+                    <input
                         type="search"
-                        variant="label-hidden"
+                        class="inline-input object-search-input"
                         placeholder="Search Object Name, Label, or Key Prefix (001)..."
-                        value={objectSearchTerm}
-                        onchange={handleObjectSearchChange}
-                    >
-                    </lightning-input>
+                        aria-label="Search Object Name, Label, or Key Prefix"
+                        oninput={handleObjectSearchChange}
+                        onkeydown={handleObjectSearchKeyDown}
+                    />
                     <div class="toolbar-group slds-m-top_x-small">
-                        <button class={chipObjCustomOnlyClass} onclick={handleToggleObjCustomOnly}>Custom Only</button>
-                        <span class="slds-text-color_weak" style="font-size: 0.75rem">
-                            {filteredObjectsList.length} objects
-                        </span>
+                        <button type="button" class={chipObjCustomOnlyClass} onclick={handleToggleObjCustomOnly}>
+                            Custom Only
+                        </button>
+                        <span class="slds-text-color_weak" style="font-size: 0.75rem">{objectCountLabel}</span>
                     </div>
                 </div>
 
@@ -35,6 +35,14 @@
                                 <span class="type-badge">{obj.keyPrefix}</span>
                             </template>
                         </div>
+                    </template>
+                    <template lwc:if={hasNoMatchingObjects}>
+                        <div class="sidebar-empty">No matching objects found.</div>
+                    </template>
+                    <template lwc:if={hasMoreFilteredObjects}>
+                        <button type="button" class="sidebar-more-btn" onclick={handleShowMoreObjects}>
+                            {showMoreObjectsLabel}
+                        </button>
                     </template>
                 </div>
             </div>
@@ -95,13 +103,24 @@
 
                     <div class="toolbar-row slds-m-bottom_small">
                         <div class="toolbar-group">
-                            <button class={metaSubFieldsClass} data-sub="fields" onclick={handleMetaSubTabChange}>
+                            <button
+                                type="button"
+                                class={metaSubFieldsClass}
+                                data-sub="fields"
+                                onclick={handleMetaSubTabChange}
+                            >
                                 Fields ({objectMetadata.fields.length})
                             </button>
-                            <button class={metaSubChildrenClass} data-sub="children" onclick={handleMetaSubTabChange}>
+                            <button
+                                type="button"
+                                class={metaSubChildrenClass}
+                                data-sub="children"
+                                onclick={handleMetaSubTabChange}
+                            >
                                 Child Relationships ({objectMetadata.childRelationships.length})
                             </button>
                             <button
+                                type="button"
                                 class={metaSubRecordTypesClass}
                                 data-sub="recordTypes"
                                 onclick={handleMetaSubTabChange}
@@ -110,15 +129,15 @@
                             </button>
                         </div>
                         <template lwc:if={isMetaSubFields}>
-                            <lightning-input
+                            <input
                                 type="search"
-                                variant="label-hidden"
+                                class="inline-input meta-field-filter-input"
                                 placeholder="Filter fields, formulas, or picklist values..."
-                                value={metaFieldFilter}
-                                onchange={handleMetaFieldFilterChange}
+                                aria-label="Filter fields, formulas, or picklist values"
+                                oninput={handleMetaFieldFilterChange}
+                                onkeydown={handleMetaFieldFilterKeyDown}
                                 style="width: 300px"
-                            >
-                            </lightning-input>
+                            />
                         </template>
                     </div>
 

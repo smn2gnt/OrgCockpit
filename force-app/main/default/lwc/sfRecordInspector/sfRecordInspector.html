@@ -28,10 +28,28 @@
                             onclick={handleOpenStandardRecord}
                         >
                         </lightning-button>
+                        <template lwc:if={isConsoleNavigation}>
+                            <lightning-button
+                                label="Open Subtab"
+                                icon-name="utility:add"
+                                data-action="open-current-subtab"
+                                onclick={handleOpenCurrentSubtab}
+                            >
+                            </lightning-button>
+                        </template>
                         <lightning-button
                             label="Refresh"
                             icon-name="utility:refresh"
                             onclick={handleInspectRecordClick}
+                        >
+                        </lightning-button>
+                    </template>
+                    <template lwc:if={isConsoleNavigation}>
+                        <lightning-button
+                            label="Diff Console Tabs"
+                            icon-name="utility:side_list"
+                            data-action="diff-console-tabs"
+                            onclick={handleOpenConsoleTabsDiff}
                         >
                         </lightning-button>
                     </template>
@@ -77,6 +95,222 @@
             <div class="warn-banner">
                 Read-Only Safe Mode is active. Inline editing and record saves are locked until you unlock Safe Mode in
                 the header.
+            </div>
+        </template>
+
+        <!-- Diff Open Console Tabs Workbench -->
+        <template lwc:if={isDiffPanelOpen}>
+            <div class="panel-card diff-panel-card">
+                <div class="toolbar-row slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <span class="type-badge">CONSOLE TABS DIFF</span>
+                        <strong>Side-by-Side Record Comparison</strong>
+                        <span class="slds-text-color_weak" style="font-size: 0.76rem">
+                            ({consoleRecordTabs.length} open record tab(s))
+                        </span>
+                    </div>
+                    <div class="toolbar-group">
+                        <lightning-button
+                            label="Refresh Tabs"
+                            icon-name="utility:refresh"
+                            onclick={handleRefreshConsoleTabs}
+                        ></lightning-button>
+                        <lightning-button
+                            label="Swap A ↔ B"
+                            icon-name="utility:switch"
+                            data-action="swap-diff"
+                            onclick={handleSwapDiffRecords}
+                        ></lightning-button>
+                        <lightning-button
+                            label="Compare Records"
+                            variant="brand"
+                            icon-name="utility:check"
+                            data-action="run-diff"
+                            onclick={handleRunDiffClick}
+                            disabled={isRunDiffDisabled}
+                        ></lightning-button>
+                        <lightning-button
+                            label="Close Diff"
+                            icon-name="utility:close"
+                            data-action="close-diff"
+                            onclick={handleCloseDiffPanel}
+                        ></lightning-button>
+                    </div>
+                </div>
+
+                <div class="diff-selectors-grid slds-m-bottom_small">
+                    <div class="diff-side-box">
+                        <div class="toolbar-row slds-m-bottom_xx-small">
+                            <span class="diff-side-label">Record A (Left)</span>
+                            <div class="toolbar-group">
+                                <button type="button" class="icon-btn" data-side="left" onclick={handleInspectDiffSide}>
+                                    Inspect A
+                                </button>
+                                <template lwc:if={isConsoleNavigation}>
+                                    <button
+                                        type="button"
+                                        class="icon-btn"
+                                        data-side="left"
+                                        onclick={handleOpenDiffSideSubtab}
+                                    >
+                                        Subtab A
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                        <template lwc:if={hasConsoleRecordTabs}>
+                            <select
+                                class="inline-input slds-m-bottom_xx-small diff-tab-select-left"
+                                data-side="left"
+                                onchange={handleDiffSelectChange}
+                            >
+                                <option value="">-- Select Open Console Tab --</option>
+                                <template for:each={diffTabOptionsLeft} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </template>
+                        <input
+                            type="text"
+                            class="inline-input diff-id-input-left"
+                            placeholder="Record A ID (15 or 18 chars)"
+                            data-side="left"
+                            value={diffLeftRecordId}
+                            oninput={handleDiffIdInputChange}
+                        />
+                    </div>
+
+                    <div class="diff-side-box">
+                        <div class="toolbar-row slds-m-bottom_xx-small">
+                            <span class="diff-side-label">Record B (Right)</span>
+                            <div class="toolbar-group">
+                                <button
+                                    type="button"
+                                    class="icon-btn"
+                                    data-side="right"
+                                    onclick={handleInspectDiffSide}
+                                >
+                                    Inspect B
+                                </button>
+                                <template lwc:if={isConsoleNavigation}>
+                                    <button
+                                        type="button"
+                                        class="icon-btn"
+                                        data-side="right"
+                                        onclick={handleOpenDiffSideSubtab}
+                                    >
+                                        Subtab B
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                        <template lwc:if={hasConsoleRecordTabs}>
+                            <select
+                                class="inline-input slds-m-bottom_xx-small diff-tab-select-right"
+                                data-side="right"
+                                onchange={handleDiffSelectChange}
+                            >
+                                <option value="">-- Select Open Console Tab --</option>
+                                <template for:each={diffTabOptionsRight} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </template>
+                        <input
+                            type="text"
+                            class="inline-input diff-id-input-right"
+                            placeholder="Record B ID (15 or 18 chars)"
+                            data-side="right"
+                            value={diffRightRecordId}
+                            oninput={handleDiffIdInputChange}
+                        />
+                    </div>
+                </div>
+
+                <template lwc:if={diffError}>
+                    <div class="error-banner slds-m-bottom_small">{diffError}</div>
+                </template>
+
+                <template lwc:if={isLoadingDiff}>
+                    <div class="empty-state">
+                        <lightning-spinner alternative-text="Comparing records..." size="small"></lightning-spinner>
+                        <p class="slds-m-top_x-small">Loading fields &amp; computing side-by-side diff...</p>
+                    </div>
+                </template>
+
+                <template lwc:if={hasDiffResults}>
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <span class="type-badge diff-badge-changed"> {diffSummary.changedCount} changed </span>
+                            <span class="type-badge">{diffSummary.sameCount} same</span>
+                            <span class="slds-text-color_weak" style="font-size: 0.75rem">
+                                ({filteredDiffRows.length} of {diffSummary.totalFields} fields shown)
+                            </span>
+                        </div>
+                        <div class="toolbar-group">
+                            <input
+                                type="search"
+                                class="inline-input"
+                                style="width: 220px"
+                                placeholder="Filter diff fields..."
+                                value={diffSearchTerm}
+                                oninput={handleDiffSearchChange}
+                            />
+                            <button
+                                type="button"
+                                class={diffChangesOnlyChipClass}
+                                data-action="diff-changes-only"
+                                onclick={handleToggleDiffChangesOnly}
+                            >
+                                Changed Only
+                            </button>
+                            <button type="button" class={diffCustomOnlyChipClass} onclick={handleToggleDiffCustomOnly}>
+                                Custom Only (__c)
+                            </button>
+                            <button
+                                type="button"
+                                class={diffHideBothNullChipClass}
+                                onclick={handleToggleDiffHideBothNull}
+                            >
+                                Hide Both Null
+                            </button>
+                            <button type="button" class="icon-btn" onclick={handleExportDiffCsv}>Diff CSV</button>
+                            <button type="button" class="icon-btn" onclick={handleExportDiffJson}>Diff JSON</button>
+                        </div>
+                    </div>
+
+                    <div class="table-scroll-container" style="max-height: 44vh">
+                        <table class="dev-table diff-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 18%">Field</th>
+                                    <th style="width: 10%">Status</th>
+                                    <th style="width: 36%">A: {diffLeftHeaderLabel}</th>
+                                    <th style="width: 36%">B: {diffRightHeaderLabel}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredDiffRows} for:item="drow">
+                                    <tr key={drow.apiName} class={drow.rowClass}>
+                                        <td>
+                                            <div><strong>{drow.label}</strong></div>
+                                            <div class="api-name-cell" style="font-size: 0.7rem">
+                                                {drow.apiName} &bull; {drow.typeLabel}
+                                            </div>
+                                        </td>
+                                        <td><span class={drow.badgeClass}>{drow.statusLabel}</span></td>
+                                        <td><span class="mono">{drow.valueA}</span></td>
+                                        <td><span class="mono">{drow.valueB}</span></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
             </div>
         </template>
 
@@ -221,6 +455,18 @@
                                                 >
                                                     {fld.formattedValue}
                                                 </button>
+                                                <template lwc:if={isConsoleNavigation}>
+                                                    <button
+                                                        type="button"
+                                                        class="subtab-btn"
+                                                        data-id={fld.rawValue}
+                                                        data-label={fld.relationshipDisplay}
+                                                        onclick={handleOpenRelatedSubtab}
+                                                        title="Open related record as Console Subtab"
+                                                    >
+                                                        Subtab
+                                                    </button>
+                                                </template>
                                                 <template lwc:if={fld.relationshipDisplay}>
                                                     <span class="slds-m-left_x-small slds-text-color_weak">
                                                         ({fld.relationshipDisplay})

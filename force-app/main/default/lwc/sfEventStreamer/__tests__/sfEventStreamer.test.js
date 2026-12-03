@@ -497,4 +497,115 @@ describe('c-sf-event-streamer', () => {
         expect(cometdSubscribeFn).toHaveBeenCalledWith('/event/Order_Created__e', -1);
         expect(subscribe).not.toHaveBeenCalled();
     });
+
+    it('emits streamerror telemetry on EMP error, bridge error, subscribe failure, and CDC GAP events', async () => {
+        const el = createStreamer({ bridgeReady: true, isActiveTab: true });
+        await flushPromises(10);
+
+        const streamErrors = [];
+        el.addEventListener('streamerror', (e) => streamErrors.push(e.detail));
+
+        // 1. Subscribe to CDC channel and receive GAP_OVERFLOW event
+        const cdcBtn = Array.from(el.shadowRoot.querySelectorAll('.subview-tab')).find((b) =>
+            b.textContent.includes('Change Data Capture')
+        );
+        if (cdcBtn) {
+            cdcBtn.click();
+            await flushPromises();
+        }
+        findButton(el.shadowRoot, 'Subscribe').click();
+        await flushPromises(8);
+
+        const cdcChannel = Array.from(channelCallbacks.keys())[0];
+        channelCallbacks.get(cdcChannel)({
+            channel: cdcChannel,
+            data: {
+                event: { replayId: 99 },
+                payload: {
+                    ChangeEventHeader: {
+                        entityName: 'Account',
+                        changeType: 'GAP_OVERFLOW',
+                        recordIds: ['0015g0000000001AAA']
+                    }
+                }
+            }
+        });
+        await flushPromises();
+        expect(streamErrors.some((err) => err.source === 'cdc_gap')).toBe(true);
+
+        // 2. EMP onError callback
+        errorCallback({ error: '403::Handshake failed' });
+        expect(streamErrors.some((err) => err.source === 'emp' && err.message.includes('Handshake failed'))).toBe(true);
+
+        // 3. Bridge CometD error
+        el.receiveBridgeError('CometD bridge lost connection');
+        expect(
+            streamErrors.some(
+                (err) => err.source === 'bridge_cometd' && err.message.includes('CometD bridge lost connection')
+            )
+        ).toBe(true);
+
+        // 4. Subscribe failure
+        subscribe.mockRejectedValueOnce(new Error('400::Channel denied'));
+        const input = el.shadowRoot.querySelector('.channel-path-input');
+        input.value = '/event/Denied__e';
+        input.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+        findButton(el.shadowRoot, 'Subscribe').click();
+        await flushPromises(8);
+        expect(streamErrors.some((err) => err.source === 'subscribe' && err.channel === '/event/Denied__e')).toBe(true);
+    });
+
+    it('suppresses EMP onError alerts when idle or receiving transient /meta/connect reconnect advice', async () => {
+        const el = createStreamer({ bridgeReady: true, isActiveTab: true });
+        await flushPromises(10);
+
+        const streamErrors = [];
+        el.addEventListener('streamerror', (e) => streamErrors.push(e.detail));
+
+        // 1. With no active EMP subscriptions, shared CometD errors must not surface
+        errorCallback({
+            error: '403::Unknown client',
+            channel: '/meta/connect',
+            advice: { reconnect: 'handshake' }
+        });
+        errorCallback({ error: '403::Handshake failed' });
+        await flushPromises();
+        expect(streamErrors).toHaveLength(0);
+        expect(el.shadowRoot.querySelector('.error-banner')).toBeNull();
+
+        // 2. While subscribed via EMP API, transient /meta/connect reconnect is suppressed
+        findButton(el.shadowRoot, 'Subscribe').click();
+        await flushPromises(8);
+
+        errorCallback({
+            error: '403::Unknown client',
+            channel: '/meta/connect',
+            advice: { reconnect: 'handshake' }
+        });
+        await flushPromises();
+        expect(streamErrors).toHaveLength(0);
+
+        // Terminal reconnect=none IS surfaced when subscribed
+        errorCallback({
+            error: '403::Unknown client',
+            channel: '/meta/connect',
+            advice: { reconnect: 'none' }
+        });
+        await flushPromises();
+        expect(streamErrors).toHaveLength(1);
+        expect(streamErrors[0].source).toBe('emp');
+        expect(streamErrors[0].message).toContain('403::Unknown client');
+
+        // 3. After unsubscribing all channels, subsequent onError callbacks are ignored again
+        await el.unsubscribeAll();
+        await flushPromises();
+        errorCallback({
+            error: '403::Unknown client',
+            channel: '/meta/connect',
+            advice: { reconnect: 'none' }
+        });
+        await flushPromises();
+        expect(streamErrors).toHaveLength(1);
+    });
 });

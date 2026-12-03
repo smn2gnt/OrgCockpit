@@ -524,3 +524,28 @@
     padding: 2rem 1rem;
     color: var(--sfdt-text-muted, #64748b);
 }
+
+.watch-count-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.08rem 0.42rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: var(--sfdt-info-bg, #e0f2fe);
+    color: var(--sfdt-info-text, #0369a1);
+    border: 1px solid var(--sfdt-info-border-soft, #bfdbfe);
+}
+
+.subview-tab.active .watch-count-pill {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.35);
+}
+
+.icon-btn.watch-btn.active {
+    background: var(--sfdt-info-bg, #e0f2fe);
+    border-color: var(--sfdt-info-border, #60a5fa);
+    color: var(--sfdt-info-text-strong, #1d4ed8);
+    font-weight: 700;
+}

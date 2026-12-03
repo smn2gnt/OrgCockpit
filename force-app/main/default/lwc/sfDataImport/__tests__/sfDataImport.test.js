@@ -1,4 +1,5 @@
 import { createElement } from 'lwc';
+import { RefreshEventName } from 'lightning/refresh';
 import SfDataImport from 'c/sfDataImport';
 
 async function flushPromises(ticks = 6) {
@@ -86,5 +87,57 @@ describe('c-sf-data-import', () => {
             undefined
         );
         expect(el.shadowRoot.textContent).toContain('0015g00000ABCDEAA5');
+    });
+
+    it('dispatches RefreshEvent only when succeeded import rows include activeRecordId', async () => {
+        const restRequestFn = jest.fn().mockResolvedValue({
+            body: [{ id: '0015g00000ABCDEAA5', success: true }]
+        });
+
+        const el = createElement('c-sf-data-import', { is: SfDataImport });
+        el.bridgeReady = true;
+        el.isActiveTab = true;
+        el.readOnlyMode = false;
+        el.activeRecordId = '0015g00000ABCDEAA5';
+        el.allObjectsList = [{ name: 'Account', label: 'Account', keyPrefix: '001' }];
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(ACCOUNT_DESCRIBE);
+        el.restRequestFn = restRequestFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const refreshHandler = jest.fn();
+        const modifiedHandler = jest.fn();
+        el.addEventListener(RefreshEventName, refreshHandler);
+        el.addEventListener('recordsmodified', modifiedHandler);
+
+        const editor = el.shadowRoot.querySelector('textarea.import-data-editor');
+        editor.value = 'Name,Industry\nAcme,Technology';
+        editor.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const findRunBtn = () =>
+            Array.from(el.shadowRoot.querySelectorAll('lightning-button')).find((b) =>
+                String(b.label || '').startsWith('Run ')
+            );
+
+        findRunBtn().click();
+        await flushPromises(10);
+
+        expect(refreshHandler).toHaveBeenCalledTimes(1);
+        expect(modifiedHandler).toHaveBeenCalledTimes(1);
+        expect(modifiedHandler.mock.calls[0][0].detail).toMatchObject({
+            recordIds: ['0015g00000ABCDEAA5'],
+            affectedActiveRecord: true,
+            source: 'import'
+        });
+
+        // Different activeRecordId should not trigger RefreshEvent, though recordsmodified still fires
+        el.activeRecordId = '0015g00000OTHERAA1';
+        findRunBtn().click();
+        await flushPromises(10);
+
+        expect(refreshHandler).toHaveBeenCalledTimes(1);
+        expect(modifiedHandler).toHaveBeenCalledTimes(2);
+        expect(modifiedHandler.mock.calls[1][0].detail.affectedActiveRecord).toBe(false);
     });
 });
