@@ -176,4 +176,59 @@ describe('soqlAutocomplete', () => {
         const limitState = await runAutocomplete('SELECT Id FROM Account LIMIT ');
         expect(limitState.autocompleteSuggestions.map((s) => s.insertValue)).toContain('200');
     });
+
+    it('prioritizes prefix and keyPrefix matches after FROM and handles pre-indexed or malformed entries safely', async () => {
+        const state = {
+            detectedFromObject: '',
+            autocompleteToken: '',
+            autocompleteContextTitle: '',
+            autocompleteSuggestions: []
+        };
+        const indexedObjects = [
+            null,
+            undefined,
+            {},
+            {
+                name: 'My_Account_Note__c',
+                label: 'My Account Note',
+                keyPrefix: 'a09',
+                _nameLower: 'my_account_note__c',
+                _labelLower: 'my account note',
+                _prefixLower: 'a09'
+            },
+            {
+                name: 'Account',
+                label: '',
+                keyPrefix: '001',
+                _nameLower: 'account',
+                _labelLower: '',
+                _prefixLower: '001'
+            },
+            { name: 'AccountHistory', label: 'Account History', keyPrefix: '017' }
+        ];
+
+        await updateSoqlAutocomplete('SELECT Id FROM Acc', 'SELECT Id FROM Acc'.length, 'SELECT Id FROM Acc'.length, {
+            allObjectsList: indexedObjects,
+            currentUser: { id: '005000000000001AAA', username: 'dev@example.com' },
+            getObjectDescribe: async () => null,
+            isCurrent: () => true,
+            updateState: (patch) => Object.assign(state, patch)
+        });
+
+        expect(state.autocompleteSuggestions.map((s) => s.insertValue)).toEqual([
+            'Account',
+            'AccountHistory',
+            'My_Account_Note__c'
+        ]);
+
+        await updateSoqlAutocomplete('SELECT Id FROM 001', 'SELECT Id FROM 001'.length, 'SELECT Id FROM 001'.length, {
+            allObjectsList: indexedObjects,
+            currentUser: { id: '005000000000001AAA', username: 'dev@example.com' },
+            getObjectDescribe: async () => null,
+            isCurrent: () => true,
+            updateState: (patch) => Object.assign(state, patch)
+        });
+
+        expect(state.autocompleteSuggestions.map((s) => s.insertValue)).toEqual(['Account']);
+    });
 });

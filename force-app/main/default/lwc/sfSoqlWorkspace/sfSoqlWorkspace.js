@@ -1,4 +1,4 @@
-import { LightningElement, api, track } from 'lwc';
+import { LightningElement, api } from 'lwc';
 import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import USER_ID from '@salesforce/user/Id';
@@ -17,19 +17,48 @@ import { buildQueryGrid, filterQueryRows, flattenRecordWithSubqueries } from './
 
 const HISTORY_STORAGE_KEY = 'orgcockpit_soql_history_v2';
 const SAVED_QUERIES_STORAGE_KEY = 'orgcockpit_saved_queries_v2';
+const AUTOCOMPLETE_DEBOUNCE_MS = 120;
 
 export default class SfSoqlWorkspace extends LightningElement {
     @api bridgeReady = false;
     @api readOnlyMode = false;
     @api isProduction = false;
     @api isConsoleNavigation = false;
-    @api allObjectsList = [];
     @api orgInfo = {};
     @api restRequestFn;
     @api getObjectDescribeFn;
     @api confirmWriteFn;
 
-    @track queryTabs = [
+    _allObjectsList = [];
+    _indexedObjects = [];
+
+    @api
+    get allObjectsList() {
+        return this._allObjectsList;
+    }
+    set allObjectsList(val) {
+        const source = Array.isArray(val) ? val : [];
+        this._allObjectsList = source;
+        const indexed = [];
+        for (let i = 0; i < source.length; i++) {
+            const o = source[i];
+            if (!o || !o.name) continue;
+            const name = String(o.name);
+            const label = o.label ? String(o.label) : name;
+            const keyPrefix = o.keyPrefix ? String(o.keyPrefix) : '';
+            indexed.push({
+                name,
+                label,
+                keyPrefix,
+                _nameLower: name.toLowerCase(),
+                _labelLower: label.toLowerCase(),
+                _prefixLower: keyPrefix.toLowerCase()
+            });
+        }
+        this._indexedObjects = indexed;
+    }
+
+    queryTabs = [
         {
             id: 'qtab_1',
             customTitle: '',
@@ -48,48 +77,50 @@ export default class SfSoqlWorkspace extends LightningElement {
             queryPlans: []
         }
     ];
-    @track activeQueryTabId = 'qtab_1';
+    activeQueryTabId = 'qtab_1';
     _queryTabSeq = 1;
 
-    @track queryText =
-        'SELECT Id, Name, CreatedDate, LastModifiedDate FROM Account ORDER BY LastModifiedDate DESC LIMIT 50';
-    @track includeDeletedRecords = false;
-    @track useToolingApi = false;
-    @track isSoslMode = false;
-    @track autoFetchAll = false;
+    queryText = 'SELECT Id, Name, CreatedDate, LastModifiedDate FROM Account ORDER BY LastModifiedDate DESC LIMIT 50';
+    activeTabFromObject = 'Account';
+    includeDeletedRecords = false;
+    useToolingApi = false;
+    isSoslMode = false;
+    autoFetchAll = false;
 
-    @track queryError = '';
-    @track queryColumns = [];
-    @track queryRows = [];
-    @track queryTotalSize = 0;
-    @track queryDurationMs = 0;
-    @track nextRecordsUrl = '';
-    @track queryPlans = [];
+    queryError = '';
+    queryColumns = [];
+    queryRows = [];
+    queryTotalSize = 0;
+    queryDurationMs = 0;
+    nextRecordsUrl = '';
+    queryPlans = [];
 
-    @track cursorPosition = 0;
-    @track cursorEnd = 0;
-    @track detectedFromObject = 'Account';
-    @track autocompleteContextTitle = 'SELECT Fields';
-    @track autocompleteToken = '';
-    @track autocompleteSuggestions = [];
+    cursorPosition = 0;
+    cursorEnd = 0;
+    detectedFromObject = 'Account';
+    autocompleteContextTitle = 'SELECT Fields';
+    autocompleteToken = '';
+    autocompleteSuggestions = [];
     _autocompleteSeq = 0;
+    _autocompleteTimer = null;
+    _syncTextareaDom = true;
 
-    @track queryRowFilter = '';
-    @track querySortColumn = '';
-    @track querySortAsc = true;
-    @track showColumnFilters = false;
-    @track columnFilters = {};
-    @track gridInlineEditMode = false;
-    @track dirtyGridEdits = {};
-    @track isSavingGridEdits = false;
+    queryRowFilter = '';
+    querySortColumn = '';
+    querySortAsc = true;
+    showColumnFilters = false;
+    columnFilters = {};
+    gridInlineEditMode = false;
+    dirtyGridEdits = {};
+    isSavingGridEdits = false;
 
-    @track activeSubqueryTitle = '';
-    @track activeSubqueryCols = [];
-    @track activeSubqueryRows = [];
+    activeSubqueryTitle = '';
+    activeSubqueryCols = [];
+    activeSubqueryRows = [];
 
-    @track queryHistory = [];
-    @track savedQueries = [];
-    @track saveQueryLabelInput = '';
+    queryHistory = [];
+    savedQueries = [];
+    saveQueryLabelInput = '';
 
     _filteredExportCache = null;
     _filteredGridCache = null;
@@ -98,6 +129,20 @@ export default class SfSoqlWorkspace extends LightningElement {
         this.loadQueryHistory();
         this.loadSavedQueries();
         this.notifyQueriesUpdated();
+    }
+
+    disconnectedCallback() {
+        this.clearAutocompleteTimer();
+    }
+
+    renderedCallback() {
+        if (this._syncTextareaDom) {
+            const textarea = this.template.querySelector('.soql-editor');
+            if (textarea) {
+                textarea.value = this.queryText || '';
+                this._syncTextareaDom = false;
+            }
+        }
     }
 
     @api
@@ -205,9 +250,8 @@ export default class SfSoqlWorkspace extends LightningElement {
     get computedQueryTabs() {
         return this.queryTabs.map((t, idx) => {
             const isActive = t.id === this.activeQueryTabId;
-            const currentQuery = isActive ? this.queryText : t.queryText;
             const rowCount = isActive ? this.queryRows.length : t.queryRows ? t.queryRows.length : 0;
-            const fromObj = extractFromObject(currentQuery);
+            const fromObj = isActive ? this.activeTabFromObject : extractFromObject(t.queryText);
             const baseTitle = t.customTitle || (fromObj ? `${fromObj}` : `Query ${idx + 1}`);
             return {
                 ...t,
@@ -252,6 +296,7 @@ export default class SfSoqlWorkspace extends LightningElement {
     }
 
     syncCurrentQueryTabState() {
+        this.syncActiveTabFromObject();
         this.updateQueryTab(this.activeQueryTabId, {
             queryText: this.queryText,
             includeDeletedRecords: this.includeDeletedRecords,
@@ -340,17 +385,41 @@ export default class SfSoqlWorkspace extends LightningElement {
         return this.autocompleteSuggestions.length > 0;
     }
 
+    syncActiveTabFromObject() {
+        const nextObj = extractFromObject(this.queryText);
+        if (nextObj !== this.activeTabFromObject) {
+            this.activeTabFromObject = nextObj;
+        }
+    }
+
+    clearAutocompleteTimer() {
+        if (this._autocompleteTimer) {
+            clearTimeout(this._autocompleteTimer);
+            this._autocompleteTimer = null;
+        }
+    }
+
+    scheduleSoqlAutocomplete(delayMs = AUTOCOMPLETE_DEBOUNCE_MS) {
+        this.clearAutocompleteTimer();
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        this._autocompleteTimer = setTimeout(() => {
+            this._autocompleteTimer = null;
+            this.syncActiveTabFromObject();
+            this.runSoqlAutocomplete(this.queryText, this.cursorPosition, this.cursorEnd);
+        }, delayMs);
+    }
+
     handleSoqlEditorInput(event) {
         this.queryText = event.target.value;
         this.cursorPosition = event.target.selectionStart || 0;
         this.cursorEnd = event.target.selectionEnd !== undefined ? event.target.selectionEnd : this.cursorPosition;
-        this.runSoqlAutocomplete(this.queryText, this.cursorPosition, this.cursorEnd);
+        this.scheduleSoqlAutocomplete();
     }
 
     handleSoqlEditorCursorMove(event) {
         this.cursorPosition = event.target.selectionStart || 0;
         this.cursorEnd = event.target.selectionEnd !== undefined ? event.target.selectionEnd : this.cursorPosition;
-        this.runSoqlAutocomplete(this.queryText, this.cursorPosition, this.cursorEnd);
+        this.scheduleSoqlAutocomplete();
     }
 
     handleSoqlEditorKeyUp(event) {
@@ -359,31 +428,45 @@ export default class SfSoqlWorkspace extends LightningElement {
         ) {
             this.cursorPosition = event.target.selectionStart || 0;
             this.cursorEnd = event.target.selectionEnd !== undefined ? event.target.selectionEnd : this.cursorPosition;
-            this.runSoqlAutocomplete(this.queryText, this.cursorPosition, this.cursorEnd);
+            this.scheduleSoqlAutocomplete();
         }
     }
 
     handleSoqlEditorKeyDown(event) {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
             event.preventDefault();
+            this.clearAutocompleteTimer();
+            this.syncActiveTabFromObject();
             this.handleExecuteQuery();
             return;
         }
         if (event.ctrlKey && event.code === 'Space') {
             event.preventDefault();
+            this.clearAutocompleteTimer();
+            this.syncActiveTabFromObject();
             this.cursorPosition = event.target.selectionStart || 0;
             this.cursorEnd = event.target.selectionEnd !== undefined ? event.target.selectionEnd : this.cursorPosition;
             this.runSoqlAutocomplete(this.queryText, this.cursorPosition, this.cursorEnd);
             return;
         }
-        if (event.key === 'Tab' && !event.shiftKey && this.autocompleteSuggestions.length > 0) {
-            const top = this.autocompleteSuggestions[0];
-            if (this.autocompleteToken || top.kind === 'value' || top.kind === 'operator') {
-                event.preventDefault();
-                this.cursorPosition = event.target.selectionStart || 0;
-                this.cursorEnd =
-                    event.target.selectionEnd !== undefined ? event.target.selectionEnd : this.cursorPosition;
-                this.applyAutocompleteSuggestion(top);
+        if (event.key === 'Tab' && !event.shiftKey) {
+            const liveStart = event.target.selectionStart || 0;
+            const liveEnd = event.target.selectionEnd !== undefined ? event.target.selectionEnd : liveStart;
+            if (this._autocompleteTimer) {
+                this.clearAutocompleteTimer();
+                this.syncActiveTabFromObject();
+                this.cursorPosition = liveStart;
+                this.cursorEnd = liveEnd;
+                this.runSoqlAutocomplete(this.queryText, liveStart, liveEnd);
+            }
+            if (this.autocompleteSuggestions.length > 0) {
+                const top = this.autocompleteSuggestions[0];
+                if (this.autocompleteToken || top.kind === 'value' || top.kind === 'operator') {
+                    event.preventDefault();
+                    this.cursorPosition = liveStart;
+                    this.cursorEnd = liveEnd;
+                    this.applyAutocompleteSuggestion(top);
+                }
             }
         }
     }
@@ -393,12 +476,13 @@ export default class SfSoqlWorkspace extends LightningElement {
     }
 
     runSoqlAutocomplete(soql, cursorPos, cursorEnd = cursorPos) {
+        this.clearAutocompleteTimer();
         if (typeof this.getObjectDescribeFn !== 'function') {
             return Promise.resolve();
         }
         const seq = ++this._autocompleteSeq;
         return updateSoqlAutocomplete(soql, cursorPos, cursorEnd, {
-            allObjectsList: this.allObjectsList || [],
+            allObjectsList: this._indexedObjects,
             currentUser: { id: (this.orgInfo && this.orgInfo.userId) || USER_ID, username: this.orgInfo?.username },
             getObjectDescribe: (name) => this.getObjectDescribeFn(name, { useToolingApi: this.useToolingApi }),
             isCurrent: () => seq === this._autocompleteSeq,
@@ -489,9 +573,12 @@ export default class SfSoqlWorkspace extends LightningElement {
     }
 
     syncSoqlTextareaDom(targetCursorPos) {
+        this.syncActiveTabFromObject();
+        this._syncTextareaDom = true;
         const textarea = this.template.querySelector('.soql-editor');
         if (textarea) {
-            textarea.value = this.queryText;
+            textarea.value = this.queryText || '';
+            this._syncTextareaDom = false;
             if (typeof targetCursorPos === 'number') {
                 textarea.focus();
                 textarea.setSelectionRange(targetCursorPos, targetCursorPos);

@@ -11,6 +11,7 @@ async function flushPromises(ticks = 6) {
 
 describe('c-sf-soql-workspace', () => {
     afterEach(() => {
+        jest.useRealTimers();
         window.localStorage.clear();
         while (document.body.firstChild) {
             document.body.removeChild(document.body.firstChild);
@@ -238,5 +239,80 @@ describe('c-sf-soql-workspace', () => {
         delBtn.click();
         await flushPromises(8);
         expect(refreshHandler).toHaveBeenCalledTimes(2);
+    });
+
+    it('debounces FROM autocomplete over large catalogs, populates textarea via renderedCallback, and accepts Tab mid-debounce', async () => {
+        jest.useFakeTimers();
+
+        const largeCatalog = [
+            { name: 'My_Account_Note__c', label: 'My Account Note', keyPrefix: 'a09' },
+            { name: 'Account', label: 'Account', keyPrefix: '001' },
+            { name: 'Opportunity', label: 'Opportunity', keyPrefix: '006' }
+        ];
+        for (let i = 0; i < 1500; i++) {
+            largeCatalog.push({
+                name: `Custom_Obj_${String(i).padStart(4, '0')}__c`,
+                label: `Custom Obj ${i}`,
+                keyPrefix: `a${String(i % 90).padStart(2, '0')}`
+            });
+        }
+
+        const getObjectDescribeFn = jest.fn().mockResolvedValue({
+            name: 'Account',
+            fields: [
+                { name: 'Id', label: 'Id', type: 'id' },
+                { name: 'Name', label: 'Name', type: 'string' }
+            ]
+        });
+
+        const el = createElement('c-sf-soql-workspace', { is: SfSoqlWorkspace });
+        el.bridgeReady = true;
+        el.allObjectsList = largeCatalog;
+        el.getObjectDescribeFn = getObjectDescribeFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const editor = el.shadowRoot.querySelector('textarea.soql-editor');
+        expect(editor).not.toBeNull();
+        expect(editor.value).toContain('SELECT Id, Name, CreatedDate, LastModifiedDate FROM Account');
+
+        // Rapid typing after FROM does not update autocomplete pills until debounce settles
+        const q1 = 'SELECT Id FROM A';
+        editor.value = q1;
+        editor.selectionStart = q1.length;
+        editor.selectionEnd = q1.length;
+        editor.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+        expect(el.shadowRoot.querySelectorAll('.suggestion-pill').length).toBe(0);
+
+        const q2 = 'SELECT Id FROM Acc';
+        editor.value = q2;
+        editor.selectionStart = q2.length;
+        editor.selectionEnd = q2.length;
+        editor.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+        expect(el.shadowRoot.querySelectorAll('.suggestion-pill').length).toBe(0);
+
+        // Snapshot immediately sees latest typed query even mid-debounce
+        expect(el.getWorkspaceSnapshot().queryTabs[0].queryText).toBe(q2);
+
+        // Advance past 120ms debounce -> shows prioritized SObject suggestions (Account before My_Account_Note__c)
+        jest.advanceTimersByTime(130);
+        await flushPromises();
+
+        const pills = Array.from(el.shadowRoot.querySelectorAll('.suggestion-pill')).map((p) => p.dataset.token);
+        expect(pills).toEqual(['Account', 'My_Account_Note__c']);
+
+        // Typing another prefix + pressing Tab mid-debounce flushes and inserts top match immediately
+        const q3 = 'SELECT Id FROM Opp';
+        editor.value = q3;
+        editor.selectionStart = q3.length;
+        editor.selectionEnd = q3.length;
+        editor.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }));
+        await flushPromises();
+        expect(editor.value).toBe('SELECT Id FROM Opportunity');
     });
 });

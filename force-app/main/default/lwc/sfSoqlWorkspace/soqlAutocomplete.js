@@ -81,29 +81,27 @@ export async function updateSoqlAutocomplete(
     const end = Math.max(pos, Math.min(cursorEnd !== undefined ? cursorEnd : pos, safeSoql.length));
 
     const { scope, rootObject, maskedBefore } = getSoqlAutocompleteScope(maskQuotedStrings(safeSoql), pos);
-    if (rootObject) {
-        updateState({ detectedFromObject: rootObject });
-    }
-
     const beforeCursor = safeSoql.slice(0, pos);
     const tokenMatch = beforeCursor.match(/([a-zA-Z0-9_.]*)$/);
     const rawToken = tokenMatch ? tokenMatch[1] : '';
     const tokenReplaceStart = pos - rawToken.length;
     const tokenTail = rawToken && end === pos ? /^[a-zA-Z0-9_.]*/.exec(safeSoql.slice(pos))[0] : '';
     const tokenReplaceEnd = end + tokenTail.length;
-    updateState({ autocompleteToken: rawToken });
 
     // Case 1: Typing right after FROM
     if (/\bFROM\s+[a-zA-Z0-9_]*$/i.test(maskedBefore)) {
-        updateState({
-            autocompleteContextTitle: scope.isChildRelationship
-                ? 'Child Relationships (FROM)'
-                : 'SObject Suggestions (FROM)'
-        });
+        const contextTitle = scope.isChildRelationship ? 'Child Relationships (FROM)' : 'SObject Suggestions (FROM)';
+        const casePatch = {
+            autocompleteContextTitle: contextTitle,
+            autocompleteToken: rawToken
+        };
+        if (rootObject) {
+            casePatch.detectedFromObject = rootObject;
+        }
         const q = rawToken.toLowerCase();
-        let sources = allObjectsList;
+        let sources = allObjectsList || [];
         if (scope.isChildRelationship) {
-            updateState({ autocompleteSuggestions: [] });
+            updateState({ ...casePatch, autocompleteSuggestions: [] });
             try {
                 const parent = await describeSoqlAutocompleteScope(scope.parent, getObjectDescribe, false);
                 if (!isCurrent()) return;
@@ -114,30 +112,63 @@ export async function updateSoqlAutocomplete(
                 return;
             }
         }
-        const suggestions = [];
+        const prefixMatches = [];
+        const otherMatches = [];
         for (let i = 0; i < sources.length; i++) {
             const o = sources[i];
-            if (!q || o.name.toLowerCase().includes(q) || o.label.toLowerCase().includes(q)) {
-                suggestions.push(
-                    makeSuggestion({
-                        key: 'obj_' + o.name,
-                        displayText: o.name,
-                        insertValue: o.name,
-                        badge: o.label,
-                        tooltip: scope.isChildRelationship
-                            ? `${o.name} → ${o.label}`
-                            : `${o.label} (${o.keyPrefix || 'SObject'})`,
-                        kind: 'object',
-                        replaceStart: tokenReplaceStart,
-                        replaceEnd: tokenReplaceEnd
-                    })
-                );
-                if (suggestions.length >= 35) break;
+            if (!o || !o.name) continue;
+            const nameLower = o._nameLower || String(o.name).toLowerCase();
+            const labelLower = o._labelLower !== undefined ? o._labelLower : String(o.label || '').toLowerCase();
+            const prefixLower = o._prefixLower !== undefined ? o._prefixLower : String(o.keyPrefix || '').toLowerCase();
+
+            if (!q) {
+                prefixMatches.push(o);
+                if (prefixMatches.length >= 35) break;
+                continue;
+            }
+            if (nameLower.startsWith(q) || labelLower.startsWith(q) || (prefixLower && prefixLower === q)) {
+                prefixMatches.push(o);
+                if (prefixMatches.length >= 35) break;
+            } else if (otherMatches.length < 35 && (nameLower.includes(q) || labelLower.includes(q))) {
+                otherMatches.push(o);
             }
         }
-        updateState({ autocompleteSuggestions: suggestions });
+        const suggestions = [];
+        const pushObjSuggestion = (o) => {
+            const label = o.label || o.name;
+            suggestions.push(
+                makeSuggestion({
+                    key: 'obj_' + o.name,
+                    displayText: o.name,
+                    insertValue: o.name,
+                    badge: label,
+                    tooltip: scope.isChildRelationship
+                        ? `${o.name} → ${label}`
+                        : `${label} (${o.keyPrefix || 'SObject'})`,
+                    kind: 'object',
+                    replaceStart: tokenReplaceStart,
+                    replaceEnd: tokenReplaceEnd
+                })
+            );
+        };
+        for (let i = 0; i < prefixMatches.length && suggestions.length < 35; i++) {
+            pushObjSuggestion(prefixMatches[i]);
+        }
+        for (let i = 0; i < otherMatches.length && suggestions.length < 35; i++) {
+            pushObjSuggestion(otherMatches[i]);
+        }
+        if (scope.isChildRelationship) {
+            updateState({ autocompleteSuggestions: suggestions });
+        } else {
+            updateState({ ...casePatch, autocompleteSuggestions: suggestions });
+        }
         return;
     }
+
+    if (rootObject) {
+        updateState({ detectedFromObject: rootObject });
+    }
+    updateState({ autocompleteToken: rawToken });
 
     // Determine active SOQL clause from masked text (ignores keywords inside quoted strings)
     const lastFrom = findLastRegexMatch(maskedBefore, /\bFROM\b/i);
