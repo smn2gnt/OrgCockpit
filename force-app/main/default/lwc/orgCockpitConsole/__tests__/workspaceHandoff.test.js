@@ -4,6 +4,8 @@ import {
     LIVE_RECORD_KEY_PREFIX,
     MAX_IMPORT_RAW_TEXT_CHARS,
     MAX_LOCAL_LOG_CHARS,
+    PINNED_TOOLS_PREF_KEY,
+    RAIL_COLLAPSED_PREF_KEY,
     appendQueryParamsToUrl,
     broadcastActiveRecord,
     computeExpandedPanelDimensions,
@@ -14,9 +16,14 @@ import {
     pruneExpiredHandoffs,
     readFollowActiveRecordPref,
     readLatestActiveRecord,
+    readPinnedToolsPref,
+    readRailCollapsedPref,
+    readStoredSoqlQueries,
     readThemePref,
     saveWorkspaceHandoff,
     writeFollowActiveRecordPref,
+    writePinnedToolsPref,
+    writeRailCollapsedPref,
     writeThemePref
 } from '../workspaceHandoff';
 
@@ -240,5 +247,33 @@ describe('workspaceHandoff', () => {
         expect(readThemePref()).toBe('dark');
         writeThemePref('light');
         expect(readThemePref()).toBe('light');
+    });
+
+    it('persists left rail collapse and pinned tools preferences, and reads stored SOQL queries safely', () => {
+        expect(readRailCollapsedPref()).toBeNull();
+        writeRailCollapsedPref(true);
+        expect(window.localStorage.getItem(RAIL_COLLAPSED_PREF_KEY)).toBe('true');
+        expect(readRailCollapsedPref()).toBe(true);
+        writeRailCollapsedPref(false);
+        expect(readRailCollapsedPref()).toBe(false);
+
+        expect(readPinnedToolsPref()).toBeNull();
+        writePinnedToolsPref(['record', 'events']);
+        expect(JSON.parse(window.localStorage.getItem(PINNED_TOOLS_PREF_KEY))).toEqual(['record', 'events']);
+        expect(readPinnedToolsPref()).toEqual(['record', 'events']);
+
+        window.localStorage.setItem(PINNED_TOOLS_PREF_KEY, '{bad-json');
+        expect(readPinnedToolsPref()).toBeNull();
+
+        expect(readStoredSoqlQueries()).toEqual({ savedQueries: [], queryHistory: [] });
+        window.localStorage.setItem(
+            'orgcockpit_saved_queries_v2',
+            JSON.stringify([{ id: 'sq1', label: 'Open Cases', query: 'SELECT Id FROM Case' }])
+        );
+        window.localStorage.setItem('orgcockpit_soql_history_v2', JSON.stringify(['SELECT Id FROM Account']));
+        expect(readStoredSoqlQueries()).toEqual({
+            savedQueries: [{ id: 'sq1', label: 'Open Cases', query: 'SELECT Id FROM Case' }],
+            queryHistory: ['SELECT Id FROM Account']
+        });
     });
 });

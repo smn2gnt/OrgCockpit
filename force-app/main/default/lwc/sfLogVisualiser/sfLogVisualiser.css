@@ -70,11 +70,13 @@
 
 .warn-banner {
     background: var(--sfdt-warn-soft-bg, #fffbeb);
-    border: 1px solid var(--sfdt-warn-border, #f59e0b);
+    border: 1px solid var(--sfdt-border-subtle, #e2e8f0);
+    border-left: 3px solid var(--sfdt-warn-border, #f59e0b);
     color: var(--sfdt-warn-text, #92400e);
     padding: 0.5rem 0.75rem;
     border-radius: 6px;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
 }
 
 .pause-banner {

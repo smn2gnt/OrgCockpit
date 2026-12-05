@@ -13,6 +13,81 @@ const CATEGORY_TABS = [
     { key: 'actions', label: 'Actions' }
 ];
 
+const DEFAULT_TOOL_NAV_ACTIONS = [
+    {
+        id: 'act_tab_record',
+        type: 'switch-tab',
+        tab: 'record',
+        title: 'Go to Record Inspector',
+        subtitle: 'Inspect & inline-edit all accessible fields on any record',
+        badge: 'Data',
+        keywords: 'record inspector fields edit'
+    },
+    {
+        id: 'act_tab_soql',
+        type: 'switch-tab',
+        tab: 'soql',
+        title: 'Go to SOQL / SOSL Data Export',
+        subtitle: 'Run SOQL/SOSL queries, Query Plan, and export results',
+        badge: 'Data',
+        keywords: 'soql sosl query export'
+    },
+    {
+        id: 'act_tab_import',
+        type: 'switch-tab',
+        tab: 'import',
+        title: 'Go to Data Import',
+        subtitle: 'Insert, Update, Upsert, or Delete via REST or Bulk API 2.0',
+        badge: 'Data',
+        keywords: 'import insert update upsert delete bulk csv'
+    },
+    {
+        id: 'act_tab_metadata',
+        type: 'switch-tab',
+        tab: 'metadata',
+        title: 'Go to Metadata Explorer',
+        subtitle: 'Browse SObjects, formulas, picklists, child relationships, and record types',
+        badge: 'Schema',
+        keywords: 'metadata explorer describe object schema dictionary'
+    },
+    {
+        id: 'act_tab_logs',
+        type: 'switch-tab',
+        tab: 'logs',
+        title: 'Go to Debug Logs & Trace Flags',
+        subtitle: 'Inspect ApexLogs, flamegraphs, call trees, and Replay Debugger',
+        badge: 'Observability',
+        keywords: 'debug logs trace visualiser replay flamegraph'
+    },
+    {
+        id: 'act_tab_events',
+        type: 'switch-tab',
+        tab: 'events',
+        title: 'Go to Events & CDC Streamer',
+        subtitle: 'Stream /event/*, /data/* CDC, PushTopics, JSON diff, and publish events',
+        badge: 'Observability',
+        keywords: 'events cdc platform event pushtopic stream publish empapi diff'
+    },
+    {
+        id: 'act_tab_health',
+        type: 'switch-tab',
+        tab: 'health',
+        title: 'Go to Org Health (Limits & Async Jobs)',
+        subtitle: 'Monitor GET /limits/, AsyncApexJob queues, and CronTrigger scheduled jobs',
+        badge: 'Observability',
+        keywords: 'org health limits api storage async batch queueable future cron scheduled'
+    },
+    {
+        id: 'act_tab_users',
+        type: 'switch-tab',
+        tab: 'users',
+        title: 'Go to Users & Permissions',
+        subtitle: 'Search users, LoginAs, PSets, freeze, reset password, and TraceFlags',
+        badge: 'Admin',
+        keywords: 'users permissions loginas freeze pset'
+    }
+];
+
 function parseIntent(rawInput) {
     const trimmed = (rawInput || '').trim();
     const match = INTENT_PREFIX_RE.exec(trimmed);
@@ -67,6 +142,7 @@ export default class SfCommandPalette extends LightningElement {
     @api recordResults = [];
     @api isSearchingRecords = false;
     @api isDarkMode = false;
+    @api workspaceTools = [];
 
     searchTerm = '';
     activeCategory = 'all';
@@ -141,6 +217,7 @@ export default class SfCommandPalette extends LightningElement {
         const isDarkMode = this.isDarkMode;
         const isInUtilityBar = this.isInUtilityBar;
         const isUtilityExpanded = this.isUtilityExpanded;
+        const workspaceTools = this.workspaceTools;
 
         const cache = this._baseCommandsCache;
         if (
@@ -156,7 +233,8 @@ export default class SfCommandPalette extends LightningElement {
             cache.readOnlyMode === readOnlyMode &&
             cache.isDarkMode === isDarkMode &&
             cache.isInUtilityBar === isInUtilityBar &&
-            cache.isUtilityExpanded === isUtilityExpanded
+            cache.isUtilityExpanded === isUtilityExpanded &&
+            cache.workspaceTools === workspaceTools
         ) {
             return cache.result;
         }
@@ -210,78 +288,28 @@ export default class SfCommandPalette extends LightningElement {
         }
 
         // 2. Workspace & Safety Actions
+        const toolNavActions =
+            Array.isArray(workspaceTools) && workspaceTools.length > 0
+                ? workspaceTools.map((t) => ({
+                      id: `act_tab_${t.id}`,
+                      type: 'switch-tab',
+                      tab: t.id,
+                      title: `Go to ${t.label}`,
+                      subtitle: t.description || '',
+                      badge: t.categoryLabel || 'Tool',
+                      keywords: t.keywords || t.label
+                  }))
+                : DEFAULT_TOOL_NAV_ACTIONS;
+
         const actions = [
+            ...toolNavActions,
             {
-                id: 'act_tab_record',
-                type: 'switch-tab',
-                tab: 'record',
-                title: 'Go to Record Inspector',
-                subtitle: 'Inspect & inline-edit all accessible fields on any record',
-                badge: 'Tab 1',
-                keywords: 'record inspector fields edit'
-            },
-            {
-                id: 'act_tab_soql',
-                type: 'switch-tab',
-                tab: 'soql',
-                title: 'Go to SOQL / SOSL Data Export',
-                subtitle: 'Run SOQL/SOSL queries, Query Plan, and export results',
-                badge: 'Tab 2',
-                keywords: 'soql sosl query export'
-            },
-            {
-                id: 'act_tab_import',
-                type: 'switch-tab',
-                tab: 'import',
-                title: 'Go to Data Import',
-                subtitle: 'Insert, Update, Upsert, or Delete via REST or Bulk API 2.0',
-                badge: 'Tab 3',
-                keywords: 'import insert update upsert delete bulk csv'
-            },
-            {
-                id: 'act_tab_metadata',
-                type: 'switch-tab',
-                tab: 'metadata',
-                title: 'Go to Metadata Explorer',
-                subtitle: 'Browse SObjects, formulas, picklists, child relationships, and record types',
-                badge: 'Tab 4',
-                keywords: 'metadata explorer describe object schema dictionary'
-            },
-            {
-                id: 'act_tab_logs',
-                type: 'switch-tab',
-                tab: 'logs',
-                title: 'Go to Debug Logs & Trace Flags',
-                subtitle: 'Inspect ApexLogs, flamegraphs, call trees, and Replay Debugger',
-                badge: 'Tab 5',
-                keywords: 'debug logs trace visualiser replay flamegraph'
-            },
-            {
-                id: 'act_tab_events',
-                type: 'switch-tab',
-                tab: 'events',
-                title: 'Go to Events & CDC Streamer',
-                subtitle: 'Stream /event/*, /data/* CDC, PushTopics, JSON diff, and publish events',
-                badge: 'Tab 6',
-                keywords: 'events cdc platform event pushtopic stream publish empapi diff'
-            },
-            {
-                id: 'act_tab_health',
-                type: 'switch-tab',
-                tab: 'health',
-                title: 'Go to Org Health (Limits & Async Jobs)',
-                subtitle: 'Monitor GET /limits/, AsyncApexJob queues, and CronTrigger scheduled jobs',
-                badge: 'Tab 7',
-                keywords: 'org health limits api storage async batch queueable future cron scheduled'
-            },
-            {
-                id: 'act_tab_users',
-                type: 'switch-tab',
-                tab: 'users',
-                title: 'Go to Users & Permissions',
-                subtitle: 'Search users, LoginAs, PSets, freeze, reset password, and TraceFlags',
-                badge: 'Tab 8',
-                keywords: 'users permissions loginas freeze pset'
+                id: 'act_toggle_rail',
+                type: 'toggle-rail',
+                title: 'Toggle Navigation Rail',
+                subtitle: 'Expand or collapse the left tool navigation rail (Cmd+B / Ctrl+B)',
+                badge: 'Layout',
+                keywords: 'rail sidebar navigation collapse expand layout'
             },
             {
                 id: 'act_toggle_theme',
@@ -352,9 +380,9 @@ export default class SfCommandPalette extends LightningElement {
                 id: 'act_quick_users',
                 type: 'open-quick-users',
                 title: 'Toggle Quick Users Popover',
-                subtitle: 'Open floating User search, LoginAs, and TraceFlag actions',
+                subtitle: 'Open floating User search, LoginAs, and TraceFlag actions (Cmd+U / Ctrl+U)',
                 badge: 'Popover',
-                keywords: 'quick users popover loginas'
+                keywords: 'quick users popover loginas shortcut'
             },
             ...(this.isConsoleNavigation
                 ? [
@@ -678,6 +706,7 @@ export default class SfCommandPalette extends LightningElement {
             isDarkMode,
             isInUtilityBar,
             isUtilityExpanded,
+            workspaceTools,
             result: sliced
         };
         return sliced;

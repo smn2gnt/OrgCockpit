@@ -80,10 +80,20 @@ export default class SfOrgHealth extends LightningElement {
     _filteredAsyncCache = null;
     _filteredCronCache = null;
 
+    _restRequestFn;
+
     @api readOnlyMode = false;
     @api isProduction = false;
-    @api restRequestFn;
     @api confirmWriteFn;
+
+    @api
+    get restRequestFn() {
+        return this._restRequestFn;
+    }
+    set restRequestFn(fn) {
+        this._restRequestFn = fn;
+        this.maybeInitialLoad();
+    }
 
     @api
     get bridgeReady() {
@@ -332,7 +342,12 @@ export default class SfOrgHealth extends LightningElement {
     }
 
     maybeInitialLoad() {
-        if (this._bridgeReady && this._isActiveTab && !this._initialLoadStarted) {
+        if (
+            this._bridgeReady &&
+            this._isActiveTab &&
+            typeof this._restRequestFn === 'function' &&
+            !this._initialLoadStarted
+        ) {
             this._initialLoadStarted = true;
             this.refreshAll();
         }

@@ -5,6 +5,10 @@ export const HANDOFF_TTL_MS = 2 * 60 * 1000;
 export const LIVE_RECORD_KEY_PREFIX = 'orgcockpit_live_record_v1_';
 export const FOLLOW_RECORD_PREF_KEY_PREFIX = 'orgcockpit_follow_record_v1_';
 export const THEME_PREF_KEY = 'orgcockpit_theme_v1';
+export const RAIL_COLLAPSED_PREF_KEY = 'orgcockpit_rail_collapsed_v1';
+export const PINNED_TOOLS_PREF_KEY = 'orgcockpit_pinned_tools_v1';
+export const SOQL_SAVED_STORAGE_KEY = 'orgcockpit_saved_queries_v2';
+export const SOQL_HISTORY_STORAGE_KEY = 'orgcockpit_soql_history_v2';
 export const MAX_IMPORT_RAW_TEXT_CHARS = 150000;
 export const MAX_LOCAL_LOG_CHARS = 250000;
 export const DEFAULT_UTILITY_WIDTH = 1150;
@@ -380,6 +384,66 @@ export function writeThemePref(theme, storage = getLocalStorage()) {
     } catch {
         // Ignore localStorage restrictions
     }
+}
+
+export function readRailCollapsedPref(storage = getLocalStorage()) {
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    try {
+        const raw = storage.getItem(RAIL_COLLAPSED_PREF_KEY);
+        if (raw === 'true') return true;
+        if (raw === 'false') return false;
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+export function writeRailCollapsedPref(collapsed, storage = getLocalStorage()) {
+    if (!storage || typeof storage.setItem !== 'function') return;
+    try {
+        storage.setItem(RAIL_COLLAPSED_PREF_KEY, String(Boolean(collapsed)));
+    } catch {
+        // Ignore localStorage restrictions
+    }
+}
+
+export function readPinnedToolsPref(storage = getLocalStorage()) {
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    try {
+        const raw = storage.getItem(PINNED_TOOLS_PREF_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+export function writePinnedToolsPref(toolIds, storage = getLocalStorage()) {
+    if (!storage || typeof storage.setItem !== 'function' || !Array.isArray(toolIds)) return;
+    try {
+        storage.setItem(PINNED_TOOLS_PREF_KEY, JSON.stringify(toolIds));
+    } catch {
+        // Ignore localStorage restrictions
+    }
+}
+
+export function readStoredSoqlQueries(storage = getLocalStorage()) {
+    const readArray = (key) => {
+        if (!storage || typeof storage.getItem !== 'function') return [];
+        try {
+            const raw = storage.getItem(key);
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch {
+            return [];
+        }
+    };
+    return {
+        savedQueries: readArray(SOQL_SAVED_STORAGE_KEY),
+        queryHistory: readArray(SOQL_HISTORY_STORAGE_KEY)
+    };
 }
 
 export function computeExpandedPanelDimensions({

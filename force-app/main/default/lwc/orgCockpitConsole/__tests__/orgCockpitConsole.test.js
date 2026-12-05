@@ -14,7 +14,14 @@ import {
     setTabLabel
 } from 'lightning/platformWorkspaceApi';
 import OrgCockpitConsole from 'c/orgCockpitConsole';
-import { HANDOFF_KEY_PREFIX, LIVE_RECORD_KEY_PREFIX, THEME_PREF_KEY } from '../workspaceHandoff';
+import { TOOL_REGISTRY } from '../toolRegistry';
+import {
+    HANDOFF_KEY_PREFIX,
+    LIVE_RECORD_KEY_PREFIX,
+    PINNED_TOOLS_PREF_KEY,
+    RAIL_COLLAPSED_PREF_KEY,
+    THEME_PREF_KEY
+} from '../workspaceHandoff';
 
 jest.mock('@salesforce/customPermission/OrgCockpit_Access', () => ({ default: true }), { virtual: true });
 
@@ -235,9 +242,9 @@ describe('c-org-cockpit-console (authorized)', () => {
         // Switch to Data Import tab
         const importTabBtn = element.shadowRoot.querySelector('button.nav-tab[data-tab="import"]');
         importTabBtn.click();
-        await flushPromises();
+        await flushPromises(12);
 
-        const importCmp = element.shadowRoot.querySelector('c-sf-data-import');
+        const importCmp = element.shadowRoot.querySelector('[data-tool-component="import"]');
         expect(importCmp).not.toBeNull();
 
         // Switch action to Update
@@ -362,9 +369,9 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Switch to Debug Logs & Trace Flags tab
         element.shadowRoot.querySelector('button.nav-tab[data-tab="logs"]').click();
-        await flushPromises();
+        await flushPromises(12);
 
-        const visualiser = element.shadowRoot.querySelector('c-sf-log-visualiser');
+        const visualiser = element.shadowRoot.querySelector('[data-tool-component="logs"]');
         expect(visualiser).not.toBeNull();
 
         // Toggle sidebar collapse
@@ -589,9 +596,9 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Switch to Users tab
         element.shadowRoot.querySelector('button.nav-tab[data-tab="users"]').click();
-        await flushPromises(16);
+        await flushPromises(18);
 
-        const usersTabCmp = element.shadowRoot.querySelector('c-sf-user-quick-actions');
+        const usersTabCmp = element.shadowRoot.querySelector('[data-tool-component="users"]');
         expect(usersTabCmp).not.toBeNull();
         expect(usersTabCmp.shadowRoot.querySelectorAll('.user-result-item')).toHaveLength(2);
 
@@ -640,12 +647,12 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Switch to SOQL tab and open Header Quick Users popover -> synced with Ant Custodio
         element.shadowRoot.querySelector('button.nav-tab[data-tab="soql"]').click();
-        await flushPromises();
+        await flushPromises(10);
 
         element.shadowRoot.querySelector('button.quick-user-trigger').click();
         await flushPromises(12);
 
-        const popoverCmp = element.shadowRoot.querySelector('.quick-user-popover c-sf-user-quick-actions');
+        const popoverCmp = element.shadowRoot.querySelector('[data-tool-component="quick-users"]');
         expect(popoverCmp).not.toBeNull();
         expect(popoverCmp.shadowRoot.textContent).toContain('Ant Custodio');
 
@@ -676,18 +683,25 @@ describe('c-org-cockpit-console (authorized)', () => {
         // Reopen popover -> click Inspect -> switches to Record Inspector tab
         element.shadowRoot.querySelector('button.quick-user-trigger').click();
         await flushPromises(12);
-        const popoverCmp2 = element.shadowRoot.querySelector('.quick-user-popover c-sf-user-quick-actions');
+        const popoverCmp2 = element.shadowRoot.querySelector('[data-tool-component="quick-users"]');
         popoverCmp2.shadowRoot.querySelector('.id-action-link').click();
         await flushPromises(16);
 
         expect(element.shadowRoot.querySelector('.quick-user-popover')).toBeNull();
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="record"].active')).not.toBeNull();
 
-        // Reopen popover and dismiss with Escape key
+        // Reopen popover and dismiss with Escape key, then toggle via Ctrl+U / Cmd+U
         element.shadowRoot.querySelector('button.quick-user-trigger').click();
         await flushPromises(12);
         expect(element.shadowRoot.querySelector('.quick-user-popover')).not.toBeNull();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await flushPromises();
+        expect(element.shadowRoot.querySelector('.quick-user-popover')).toBeNull();
+
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true }));
+        await flushPromises(12);
+        expect(element.shadowRoot.querySelector('.quick-user-popover')).not.toBeNull();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', metaKey: true }));
         await flushPromises();
         expect(element.shadowRoot.querySelector('.quick-user-popover')).toBeNull();
     });
@@ -729,8 +743,8 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Child Import tab starts locked in Safe Mode
         element.shadowRoot.querySelector('button.nav-tab[data-tab="import"]').click();
-        await flushPromises();
-        const importCmp = element.shadowRoot.querySelector('c-sf-data-import');
+        await flushPromises(12);
+        const importCmp = element.shadowRoot.querySelector('[data-tool-component="import"]');
         importCmp.shadowRoot.querySelector('button[data-action="delete"]').click();
         await flushPromises();
         const editor = importCmp.shadowRoot.querySelector('textarea.import-data-editor');
@@ -790,9 +804,9 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Open Command Palette via Ctrl+K
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
-        await flushPromises();
+        await flushPromises(10);
 
-        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         expect(palette).not.toBeNull();
 
         // Inspect 15-char ID through Command Palette
@@ -803,23 +817,23 @@ describe('c-org-cockpit-console (authorized)', () => {
         searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
         await flushPromises(12);
 
-        expect(element.shadowRoot.querySelector('c-sf-command-palette')).toBeNull();
-        const inspector = element.shadowRoot.querySelector('c-sf-record-inspector');
+        expect(element.shadowRoot.querySelector('[data-tool-component="command-palette"]')).toBeNull();
+        const inspector = element.shadowRoot.querySelector('[data-tool-component="record"]');
         expect(inspector.shadowRoot.textContent).toContain('Acme Command');
 
         // Reopen via header button and jump to Metadata Explorer for Account
         element.shadowRoot.querySelector('.cmd-palette-trigger').click();
-        await flushPromises();
-        const palette2 = element.shadowRoot.querySelector('c-sf-command-palette');
+        await flushPromises(10);
+        const palette2 = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         const input2 = palette2.shadowRoot.querySelector('.cmd-search-input');
         input2.value = 'meta Account';
         input2.dispatchEvent(new CustomEvent('input'));
         await flushPromises();
         input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-        await flushPromises(10);
+        await flushPromises(12);
 
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="metadata"].active')).not.toBeNull();
-        const metaCmp = element.shadowRoot.querySelector('c-sf-metadata-explorer');
+        const metaCmp = element.shadowRoot.querySelector('[data-tool-component="metadata"]');
         expect(metaCmp.shadowRoot.textContent).toContain('Industry');
     });
 
@@ -899,19 +913,19 @@ describe('c-org-cockpit-console (authorized)', () => {
         );
         await flushPromises(12);
 
-        // Open Command Palette and run `publish Order_Created__e` -> switches to Tab 7 Publisher
+        // Open Command Palette and run `publish Order_Created__e` -> switches to Events Publisher
         element.shadowRoot.querySelector('.cmd-palette-trigger').click();
-        await flushPromises();
-        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        await flushPromises(10);
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         const cmdInput = palette.shadowRoot.querySelector('.cmd-search-input');
         cmdInput.value = 'publish Order_Created__e';
         cmdInput.dispatchEvent(new CustomEvent('input'));
         await flushPromises();
         cmdInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-        await flushPromises(12);
+        await flushPromises(14);
 
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="events"].active')).not.toBeNull();
-        const streamer = element.shadowRoot.querySelector('c-sf-event-streamer');
+        const streamer = element.shadowRoot.querySelector('[data-tool-component="events"]');
         expect(streamer).not.toBeNull();
         expect(streamer.shadowRoot.querySelector('.workbench-tab[data-tab="publisher"].active')).not.toBeNull();
 
@@ -937,8 +951,8 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Jump to Metadata Explorer for Order_Created__e -> click Stream / Publish Event -> opens Events & CDC
         element.shadowRoot.querySelector('button.nav-tab[data-tab="metadata"]').click();
-        await flushPromises();
-        const metaCmp = element.shadowRoot.querySelector('c-sf-metadata-explorer');
+        await flushPromises(12);
+        const metaCmp = element.shadowRoot.querySelector('[data-tool-component="metadata"]');
         await metaCmp.selectObject('Order_Created__e');
         await flushPromises();
         Array.from(metaCmp.shadowRoot.querySelectorAll('lightning-button'))
@@ -1025,14 +1039,14 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Jump via Command Palette to Monitor Async Apex Jobs
         element.shadowRoot.querySelector('.cmd-palette-trigger').click();
-        await flushPromises();
-        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        await flushPromises(10);
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         const cmdInput = palette.shadowRoot.querySelector('.cmd-search-input');
         cmdInput.value = 'Monitor Async Apex Jobs';
         cmdInput.dispatchEvent(new CustomEvent('input'));
         await flushPromises();
         cmdInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-        await flushPromises(14);
+        await flushPromises(24);
 
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="health"].active')).not.toBeNull();
         const alertPill = element.shadowRoot.querySelector('button.nav-tab[data-tab="health"] .nav-alert-pill');
@@ -1043,7 +1057,7 @@ describe('c-org-cockpit-console (authorized)', () => {
         element.shadowRoot.querySelector('.prod-banner-btn').click();
         await flushPromises();
 
-        const orgHealth = element.shadowRoot.querySelector('c-sf-org-health');
+        const orgHealth = element.shadowRoot.querySelector('[data-tool-component="health"]');
         orgHealth.shadowRoot.querySelector('tr[data-id="7070I0000000001AAA"] button.icon-btn.danger').click();
         await flushPromises();
 
@@ -1094,9 +1108,9 @@ describe('c-org-cockpit-console (authorized)', () => {
         await flushPromises(10);
 
         element.shadowRoot.querySelector('button.nav-tab[data-tab="events"]').click();
-        await flushPromises(10);
+        await flushPromises(12);
 
-        const streamer = element.shadowRoot.querySelector('c-sf-event-streamer');
+        const streamer = element.shadowRoot.querySelector('[data-tool-component="events"]');
         Array.from(streamer.shadowRoot.querySelectorAll('lightning-button'))
             .find((b) => b.label === 'Subscribe')
             .click();
@@ -1219,17 +1233,18 @@ describe('c-org-cockpit-console (authorized)', () => {
         element.recordId = '0015g00000ABCDE';
         await flushPromises(8);
 
+        // Utility Bar defaults to collapsed rail -> click collapsed icon tab by data-tab
         element.shadowRoot.querySelector('button.nav-tab[data-tab="events"]').click();
-        await flushPromises(10);
-        const streamer = element.shadowRoot.querySelector('c-sf-event-streamer');
+        await flushPromises(12);
+        const streamer = element.shadowRoot.querySelector('[data-tool-component="events"]');
         Array.from(streamer.shadowRoot.querySelectorAll('lightning-button'))
             .find((b) => b.label === 'Subscribe')
             .click();
         await flushPromises(10);
 
         element.shadowRoot.querySelector('button.nav-tab[data-tab="soql"]').click();
-        await flushPromises(8);
-        const soqlCmp = element.shadowRoot.querySelector('c-sf-soql-workspace');
+        await flushPromises(12);
+        const soqlCmp = element.shadowRoot.querySelector('[data-tool-component="soql"]');
         const soqlEditor = soqlCmp.shadowRoot.querySelector('textarea.soql-editor');
         soqlEditor.value = 'SELECT Id, Name FROM Account LIMIT 5';
         soqlEditor.dispatchEvent(new CustomEvent('input'));
@@ -1289,8 +1304,8 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Switch to Data Import and start an active import
         element.shadowRoot.querySelector('button.nav-tab[data-tab="import"]').click();
-        await flushPromises(8);
-        const importCmp = element.shadowRoot.querySelector('c-sf-data-import');
+        await flushPromises(12);
+        const importCmp = element.shadowRoot.querySelector('[data-tool-component="import"]');
         const editor = importCmp.shadowRoot.querySelector('textarea.import-data-editor');
         editor.value = 'Name\nAcme';
         editor.dispatchEvent(new CustomEvent('input'));
@@ -1399,7 +1414,7 @@ describe('c-org-cockpit-console (authorized)', () => {
             },
             { isSandbox: false, organizationType: 'Enterprise Edition', orgName: 'Global Prod' }
         );
-        await flushPromises(12);
+        await flushPromises(14);
 
         // One-shot consumption deleted the localStorage token once hydrated
         expect(window.localStorage.getItem(`${HANDOFF_KEY_PREFIX}${token}`)).toBeNull();
@@ -1408,18 +1423,24 @@ describe('c-org-cockpit-console (authorized)', () => {
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="soql"].active')).not.toBeNull();
         expect(element.shadowRoot.querySelector('.safe-mode-trigger').textContent).toContain('Safe Mode: OFF');
 
-        const soqlCmp = element.shadowRoot.querySelector('c-sf-soql-workspace');
+        const soqlCmp = element.shadowRoot.querySelector('[data-tool-component="soql"]');
         const soqlSnap = soqlCmp.getWorkspaceSnapshot();
         expect(soqlSnap.activeQueryTabId).toBe('qtab_2');
         expect(soqlSnap.queryTabs).toHaveLength(2);
         expect(soqlSnap.queryTabs[1].queryText).toBe('SELECT Id, Email FROM Contact LIMIT 10');
         expect(soqlSnap.queryRowFilter).toBe('Acme');
 
-        const inspectorSnap = element.shadowRoot.querySelector('c-sf-record-inspector').getWorkspaceSnapshot();
+        // Unvisited tools stay lazy until opened, then hydrate their carried-over snapshots
+        expect(element.shadowRoot.querySelector('[data-tool-component="metadata"]')).toBeNull();
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="record"]').click();
+        await flushPromises(12);
+        const inspectorSnap = element.shadowRoot.querySelector('[data-tool-component="record"]').getWorkspaceSnapshot();
         expect(inspectorSnap.recordFieldSearch).toBe('Billing');
         expect(inspectorSnap.hideNullFields).toBe(true);
 
-        const metaSnap = element.shadowRoot.querySelector('c-sf-metadata-explorer').getWorkspaceSnapshot();
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="metadata"]').click();
+        await flushPromises(12);
+        const metaSnap = element.shadowRoot.querySelector('[data-tool-component="metadata"]').getWorkspaceSnapshot();
         expect(metaSnap.selectedMetaObjectName).toBe('Contact');
         expect(metaSnap.metaSubTab).toBe('relationships');
     });
@@ -1480,7 +1501,7 @@ describe('c-org-cockpit-console (authorized)', () => {
         await flushPromises(10);
 
         expect(queriedIds).toContain('/sobjects/Account/0015g00000ABCDEAA5');
-        const inspectorEl = element.shadowRoot.querySelector('c-sf-record-inspector');
+        const inspectorEl = element.shadowRoot.querySelector('[data-tool-component="record"]');
         const inspectorInput = inspectorEl.shadowRoot.querySelector('lightning-input');
         expect(inspectorInput.value).toBe('0015g00000ABCDEAA5');
 
@@ -1606,7 +1627,7 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Now Full Screen Tab's own bridge announces ready
         const { calls } = setupMockBridge(tabElement);
-        await flushPromises(12);
+        await flushPromises(16);
 
         // Handoff token consumed once by the real tab
         expect(window.localStorage.getItem(`${HANDOFF_KEY_PREFIX}${token}`)).toBeNull();
@@ -1615,7 +1636,7 @@ describe('c-org-cockpit-console (authorized)', () => {
         const describeCalls = calls.filter((c) => c.payload && c.payload.path === '/sobjects/Account/describe');
         expect(describeCalls).toHaveLength(1);
 
-        const importCmp = tabElement.shadowRoot.querySelector('c-sf-data-import');
+        const importCmp = tabElement.shadowRoot.querySelector('[data-tool-component="import"]');
         const restoredSnap = importCmp.getWorkspaceSnapshot();
         expect(restoredSnap.importObjectName).toBe('Account');
         expect(restoredSnap.columnMappings).toEqual(
@@ -1666,9 +1687,9 @@ describe('c-org-cockpit-console (authorized)', () => {
         await flushPromises(10);
 
         element.shadowRoot.querySelector('button.header-global-search').click();
-        await flushPromises();
+        await flushPromises(10);
 
-        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         expect(palette).not.toBeNull();
         const input = palette.shadowRoot.querySelector('.cmd-search-input');
         input.value = 'Burlington';
@@ -1690,7 +1711,7 @@ describe('c-org-cockpit-console (authorized)', () => {
         recBtn.click();
         await flushPromises(10);
 
-        expect(element.shadowRoot.querySelector('c-sf-command-palette')).toBeNull();
+        expect(element.shadowRoot.querySelector('[data-tool-component="command-palette"]')).toBeNull();
         expect(inspectedPaths).toContain('/sobjects/Account/0015g00000ABCDEAA5');
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="record"].active')).not.toBeNull();
     });
@@ -1761,8 +1782,8 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // Command Palette toggle-theme switches back to Light
         element.shadowRoot.querySelector('button.header-global-search').click();
-        await flushPromises();
-        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        await flushPromises(10);
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         palette.dispatchEvent(new CustomEvent('executecommand', { detail: { type: 'toggle-theme' } }));
         await flushPromises();
         expect(shell.classList.contains('theme-dark')).toBe(false);
@@ -1859,8 +1880,10 @@ describe('c-org-cockpit-console (authorized)', () => {
         });
         await flushPromises(8);
 
-        // 1. Stream error updates Utility Bar
-        const streamer = element.shadowRoot.querySelector('c-sf-event-streamer');
+        // 1. Stream error updates Utility Bar (open Events & CDC lazily first)
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="events"]').click();
+        await flushPromises(12);
+        const streamer = element.shadowRoot.querySelector('[data-tool-component="events"]');
         streamer.dispatchEvent(
             new CustomEvent('streamerror', {
                 detail: { message: 'Handshake timeout', channel: '/event/Order__e', source: 'emp' }
@@ -1875,8 +1898,10 @@ describe('c-org-cockpit-console (authorized)', () => {
             highlighted: true
         });
 
-        // 2. Watched async job failure adds second alert
-        const orgHealth = element.shadowRoot.querySelector('c-sf-org-health');
+        // 2. Watched async job failure adds second alert (open Org Health lazily first)
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="health"]').click();
+        await flushPromises(12);
+        const orgHealth = element.shadowRoot.querySelector('[data-tool-component="health"]');
         orgHealth.dispatchEvent(
             new CustomEvent('watchedjobfailed', {
                 detail: {
@@ -1984,7 +2009,7 @@ describe('c-org-cockpit-console (authorized)', () => {
         await flushPromises(8);
 
         // 1. Inspector opensubtab uses resolved primary parentTabId when focused tab is a subtab
-        const inspector = element.shadowRoot.querySelector('c-sf-record-inspector');
+        const inspector = element.shadowRoot.querySelector('[data-tool-component="record"]');
         inspector.dispatchEvent(
             new CustomEvent('opensubtab', {
                 detail: { recordId: '0015g00000TAB02AA2', label: 'Acme East' }
@@ -2013,8 +2038,8 @@ describe('c-org-cockpit-console (authorized)', () => {
 
         // 3. Command Palette diff-console-tabs opens Diff workbench populated with open Console tabs
         element.shadowRoot.querySelector('button.header-global-search').click();
-        await flushPromises();
-        const palette = element.shadowRoot.querySelector('c-sf-command-palette');
+        await flushPromises(10);
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
         palette.dispatchEvent(new CustomEvent('executecommand', { detail: { type: 'diff-console-tabs' } }));
         await flushPromises(14);
 
@@ -2039,5 +2064,191 @@ describe('c-org-cockpit-console (authorized)', () => {
                 actionName: 'view'
             }
         });
+    });
+
+    it('lazily mounts only the active tool on startup and defers /sobjects/ catalog fetch until needed', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(10);
+
+        const { calls } = setupMockBridge(element);
+        await flushPromises(10);
+
+        // Only Record Inspector mounts on initial load
+        expect(element.shadowRoot.querySelector('[data-tool-component="record"]')).not.toBeNull();
+        ['soql', 'import', 'metadata', 'logs', 'events', 'health', 'users', 'command-palette'].forEach((id) => {
+            expect(element.shadowRoot.querySelector(`[data-tool-component="${id}"]`)).toBeNull();
+        });
+
+        // No eager /sobjects/ or Account/describe calls on Record Inspector startup
+        const sobjectCalls = calls.filter((c) => c.payload && c.payload.path === '/sobjects/');
+        const describeCalls = calls.filter((c) => c.payload && c.payload.path === '/sobjects/Account/describe');
+        expect(sobjectCalls).toHaveLength(0);
+        expect(describeCalls).toHaveLength(0);
+
+        // Opening SOQL lazily mounts SOQL workspace and fetches /sobjects/ once
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="soql"]').click();
+        await flushPromises(12);
+        expect(element.shadowRoot.querySelector('[data-tool-component="soql"]')).not.toBeNull();
+        const sobjectCallsAfterSoql = calls.filter((c) => c.payload && c.payload.path === '/sobjects/');
+        expect(sobjectCallsAfterSoql).toHaveLength(1);
+    });
+
+    it('preserves keep-alive tool state across switches and queues cross-tool actions for unmounted tools', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(10);
+        setupMockBridge(element);
+        await flushPromises(10);
+
+        // Record Inspector triggers openquery while SOQL is unmounted -> loads SOQL and runs queued openQuery()
+        const inspector = element.shadowRoot.querySelector('[data-tool-component="record"]');
+        inspector.dispatchEvent(
+            new CustomEvent('openquery', { detail: { query: 'SELECT Id, Name FROM Contact LIMIT 7' } })
+        );
+        await flushPromises(12);
+
+        const soqlCmp = element.shadowRoot.querySelector('[data-tool-component="soql"]');
+        expect(soqlCmp).not.toBeNull();
+        const initialSnap = soqlCmp.getWorkspaceSnapshot();
+        const activeTabBefore = initialSnap.queryTabs.find((t) => t.id === initialSnap.activeQueryTabId);
+        expect(activeTabBefore.queryText).toBe('SELECT Id, Name FROM Contact LIMIT 7');
+
+        // Edit SOQL text, switch away to Record Inspector, and switch back -> state is preserved
+        const soqlEditor = soqlCmp.shadowRoot.querySelector('textarea.soql-editor');
+        soqlEditor.value = 'SELECT Id FROM Opportunity LIMIT 3';
+        soqlEditor.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="record"]').click();
+        await flushPromises();
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="soql"]').click();
+        await flushPromises();
+        const afterSnap = soqlCmp.getWorkspaceSnapshot();
+        const activeTabAfter = afterSnap.queryTabs.find((t) => t.id === afterSnap.activeQueryTabId);
+        expect(activeTabAfter.queryText).toBe('SELECT Id FROM Opportunity LIMIT 3');
+    });
+
+    it('supports collapsible left rail, Ctrl+B shortcut, Utility Bar default collapse, and pinned tool persistence', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+
+        // Standalone starts expanded
+        const rail = element.shadowRoot.querySelector('aside.workspace-rail');
+        expect(rail.classList.contains('expanded')).toBe(true);
+        expect(element.shadowRoot.querySelectorAll('.rail-pinned-btn').length).toBe(3);
+
+        // Pin Events & CDC and verify persistence in localStorage
+        const pinEventsBtn = element.shadowRoot.querySelector('button[data-action="toggle-pin"][data-tool="events"]');
+        expect(pinEventsBtn).not.toBeNull();
+        pinEventsBtn.click();
+        await flushPromises();
+        expect(JSON.parse(window.localStorage.getItem(PINNED_TOOLS_PREF_KEY))).toContain('events');
+        expect(element.shadowRoot.querySelectorAll('.rail-pinned-btn').length).toBe(4);
+
+        // Collapse via Ctrl+B and verify persistence
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }));
+        await flushPromises();
+        expect(rail.classList.contains('collapsed')).toBe(true);
+        expect(window.localStorage.getItem(RAIL_COLLAPSED_PREF_KEY)).toBe('true');
+
+        // Expand via header toggle button
+        element.shadowRoot.querySelector('button[data-action="toggle-rail"]').click();
+        await flushPromises();
+        expect(rail.classList.contains('expanded')).toBe(true);
+        expect(window.localStorage.getItem(RAIL_COLLAPSED_PREF_KEY)).toBe('false');
+
+        // Fresh Utility Bar instance with no saved pref defaults to collapsed rail
+        window.localStorage.removeItem(RAIL_COLLAPSED_PREF_KEY);
+        const utilEl = createElement('c-org-cockpit-console', { is: OrgCockpitConsole });
+        document.body.appendChild(utilEl);
+        await flushPromises();
+        EnclosingUtilityId.emit('util_rail_default');
+        await flushPromises();
+        expect(utilEl.shadowRoot.querySelector('aside.workspace-rail').classList.contains('collapsed')).toBe(true);
+    });
+
+    it('consolidates Bridge, API version, Username, and Profile into the Org & Connection header popover', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+
+        setupMockBridge(element, null, { apiVersion: '66.0', orgName: 'Acme Dev' });
+        await flushPromises(10);
+
+        const trigger = element.shadowRoot.querySelector('button[data-action="org-status-menu"]');
+        expect(trigger).not.toBeNull();
+        expect(trigger.textContent).toContain('dev@example.com');
+        expect(element.shadowRoot.querySelector('.org-status-popover')).toBeNull();
+
+        // Header utility buttons use compact icon-only presentation with accessible labels & theme SVG
+        expect(element.shadowRoot.querySelectorAll('.header-badges .header-icon-btn').length).toBeGreaterThanOrEqual(4);
+        expect(
+            element.shadowRoot.querySelector('button[data-action="toggle-theme"] svg.header-theme-svg')
+        ).not.toBeNull();
+
+        trigger.click();
+        await flushPromises();
+        const popover = element.shadowRoot.querySelector('.org-status-popover');
+        expect(popover).not.toBeNull();
+        expect(popover.textContent).toContain('REST & UI API Active');
+        expect(popover.textContent).toContain('Salesforce API 66.0');
+        expect(popover.textContent).toContain('Acme Dev');
+        expect(popover.textContent).toContain('00D0I0000000001AAA');
+
+        const copyOrgIcon = popover.querySelector('button[data-action="copy-org-id"] lightning-icon');
+        const copyUserIcon = popover.querySelector('button[data-action="copy-username"] lightning-icon');
+        expect(copyOrgIcon).not.toBeNull();
+        expect(copyOrgIcon.iconName).toBe('utility:copy');
+        expect(copyUserIcon).not.toBeNull();
+        expect(copyUserIcon.iconName).toBe('utility:copy');
+
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await flushPromises();
+        expect(element.shadowRoot.querySelector('.org-status-popover')).toBeNull();
+    });
+
+    it('renders inline retry card when dynamic tool import fails and recovers on Retry', async () => {
+        const healthTool = TOOL_REGISTRY.find((t) => t.id === 'health');
+        const originalLoader = healthTool.loader;
+        let shouldFail = true;
+        healthTool.loader = jest.fn(() =>
+            shouldFail ? Promise.reject(new Error('Network chunk load error')) : originalLoader()
+        );
+
+        try {
+            const element = createElement('c-org-cockpit-console', {
+                is: OrgCockpitConsole
+            });
+            document.body.appendChild(element);
+            await flushPromises(8);
+            setupMockBridge(element);
+            await flushPromises(8);
+
+            element.shadowRoot.querySelector('button.nav-tab[data-tab="health"]').click();
+            await flushPromises(10);
+
+            const errorState = element.shadowRoot.querySelector('.tool-error-state');
+            expect(errorState).not.toBeNull();
+            expect(errorState.textContent).toContain('Network chunk load error');
+
+            shouldFail = false;
+            element.shadowRoot.querySelector('button[data-action="retry-tool-load"][data-tool="health"]').click();
+            await flushPromises(12);
+
+            expect(element.shadowRoot.querySelector('.tool-error-state')).toBeNull();
+            expect(element.shadowRoot.querySelector('[data-tool-component="health"]')).not.toBeNull();
+        } finally {
+            healthTool.loader = originalLoader;
+        }
     });
 });

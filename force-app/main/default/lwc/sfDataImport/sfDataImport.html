@@ -467,15 +467,30 @@
         <!-- 4. Pre-Flight Validation, Safe Mode Warning, Execution Bar & Progress Card -->
         <div class="panel-card">
             <template lwc:if={readOnlyMode}>
-                <div class="warn-banner slds-m-bottom_small">
-                    Safe Mode (Read-Only) is active. Unlock Safe Mode in the header to run Data Import.
+                <div class="warn-banner preflight-callout slds-m-bottom_x-small">
+                    <lightning-icon icon-name="utility:lock" size="xx-small" class="callout-icon"></lightning-icon>
+                    <span>Safe Mode (Read-Only) is active — click the lock icon in the header to unlock writes.</span>
                 </div>
             </template>
-            <template lwc:if={hasImportValidationErrors}>
-                <div class="error-banner slds-m-bottom_small">{importValidationErrorsText}</div>
+            <template lwc:if={showImportValidationErrors}>
+                <div class="error-banner preflight-callout slds-m-bottom_x-small">
+                    <lightning-icon icon-name="utility:error" size="xx-small" class="callout-icon"></lightning-icon>
+                    <ul class="callout-list">
+                        <template for:each={importValidationErrorItems} for:item="err">
+                            <li key={err.id}>{err.message}</li>
+                        </template>
+                    </ul>
+                </div>
             </template>
-            <template lwc:if={hasImportValidationWarnings}>
-                <div class="warn-banner slds-m-bottom_small">{importValidationWarningsText}</div>
+            <template lwc:if={showImportValidationWarnings}>
+                <div class="warn-banner preflight-callout slds-m-bottom_x-small">
+                    <lightning-icon icon-name="utility:warning" size="xx-small" class="callout-icon"></lightning-icon>
+                    <ul class="callout-list">
+                        <template for:each={importValidationWarningItems} for:item="warn">
+                            <li key={warn.id}>{warn.message}</li>
+                        </template>
+                    </ul>
+                </div>
             </template>
 
             <div class="toolbar-row">
@@ -488,6 +503,12 @@
                         disabled={isImportRunDisabled}
                     >
                     </lightning-button>
+                    <template lwc:if={showImportEmptyHint}>
+                        <span class="import-empty-hint">
+                            <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
+                            <span>{importEmptyHint}</span>
+                        </span>
+                    </template>
                     <template lwc:if={isRunningImport}>
                         <lightning-button
                             label={importStopButtonLabel}

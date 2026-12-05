@@ -810,11 +810,33 @@ export default class SfDataImport extends LightningElement {
         }));
     }
 
+    get hasImportRows() {
+        return this.importParsedRows.length > 0;
+    }
+    get showImportEmptyHint() {
+        return !this.hasImportRows && !this.isRunningImport;
+    }
+    get importEmptyHint() {
+        const labels = { insert: 'Insert', update: 'Update', upsert: 'Upsert', delete: 'Delete' };
+        return `Paste or upload rows above to map fields and run ${labels[this.importAction] || 'Import'}.`;
+    }
     get hasImportValidationErrors() {
         return this.importValidationErrors.length > 0;
     }
+    get showImportValidationErrors() {
+        return this.hasImportRows && this.importValidationErrors.length > 0;
+    }
     get hasImportValidationWarnings() {
         return this.importValidationWarnings.length > 0;
+    }
+    get showImportValidationWarnings() {
+        return this.hasImportRows && this.importValidationWarnings.length > 0;
+    }
+    get importValidationErrorItems() {
+        return this.importValidationErrors.map((message, idx) => ({ id: `val_err_${idx}`, message }));
+    }
+    get importValidationWarningItems() {
+        return this.importValidationWarnings.map((message, idx) => ({ id: `val_warn_${idx}`, message }));
     }
     get importValidationErrorsText() {
         return this.importValidationErrors.join(' | ');

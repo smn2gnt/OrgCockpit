@@ -503,20 +503,24 @@
 
 .warn-banner {
     background: var(--sfdt-warn-soft-bg, #fffbeb);
-    border: 1px solid var(--sfdt-warn-border, #f59e0b);
+    border: 1px solid var(--sfdt-border-subtle, #e2e8f0);
+    border-left: 3px solid var(--sfdt-warn-border, #f59e0b);
     color: var(--sfdt-warn-text, #92400e);
-    padding: 0.55rem 0.8rem;
+    padding: 0.5rem 0.75rem;
     border-radius: 6px;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
 }
 
 .error-banner {
     background: var(--sfdt-danger-soft-bg, #fef2f2);
-    border: 1px solid var(--sfdt-danger-border, #f87171);
+    border: 1px solid var(--sfdt-border-subtle, #e2e8f0);
+    border-left: 3px solid var(--sfdt-danger-accent, #dc2626);
     color: var(--sfdt-danger-text, #991b1b);
-    padding: 0.55rem 0.8rem;
+    padding: 0.5rem 0.75rem;
     border-radius: 6px;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
 }
 
 .empty-state {

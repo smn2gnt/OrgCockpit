@@ -37,6 +37,15 @@ import {
     to18CharId
 } from 'c/orgCockpitService';
 import {
+    DEFAULT_PINNED_TOOL_IDS,
+    OVERLAY_LOADERS,
+    VALID_TOOL_IDS,
+    buildCommandPaletteTools,
+    buildRailViewModel,
+    getToolById,
+    normalizePinnedToolIds
+} from './toolRegistry';
+import {
     DEFAULT_UTILITY_HEIGHT,
     DEFAULT_UTILITY_WIDTH,
     THEME_PREF_KEY,
@@ -49,14 +58,17 @@ import {
     parseLiveRecordSyncEvent,
     readFollowActiveRecordPref,
     readLatestActiveRecord,
+    readPinnedToolsPref,
+    readRailCollapsedPref,
+    readStoredSoqlQueries,
     readThemePref,
     readWorkspaceHandoff,
     saveWorkspaceHandoff,
     writeFollowActiveRecordPref,
+    writePinnedToolsPref,
+    writeRailCollapsedPref,
     writeThemePref
 } from './workspaceHandoff';
-
-const VALID_WORKSPACE_TABS = new Set(['record', 'soql', 'import', 'metadata', 'logs', 'users', 'events', 'health']);
 
 const GLOBAL_SEARCH_SOBJECTS = [
     { name: 'Account', fields: ['Id', 'Name', 'Type'] },
@@ -120,6 +132,24 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     @track activeTab = 'record';
     @track bridgeReady = false;
+    @track toolCtors = {
+        record: null,
+        soql: null,
+        import: null,
+        metadata: null,
+        logs: null,
+        events: null,
+        health: null,
+        users: null
+    };
+    @track commandPaletteCtor = null;
+    @track loadingTools = {};
+    @track toolLoadErrors = {};
+    @track isLoadingCommandPalette = false;
+    @track commandPaletteLoadError = '';
+    @track railCollapsedPref = null;
+    @track pinnedToolIds = [...DEFAULT_PINNED_TOOL_IDS];
+    @track isOrgStatusPopoverOpen = false;
     @track orgInfo = {
         userId: USER_ID,
         username: '',
@@ -284,6 +314,11 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     _liveRecordChannel = null;
     _lastSyncedRecordTs = 0;
     _lastBroadcastRecordId = '';
+    _toolLoadPromises = new Map();
+    _commandPaletteLoadPromise = null;
+    _pendingToolActions = new Map();
+    _pendingToolSnapshots = {};
+    _workspaceToolsMeta = buildCommandPaletteTools();
 
     // Bound callbacks passed to child LWCs
     boundRestRequest = (path, method = 'GET', body = null, responseType = 'json', options = null) =>
@@ -348,8 +383,11 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         }
 
         this.theme = readThemePref();
+        this.railCollapsedPref = readRailCollapsedPref();
+        this.pinnedToolIds = normalizePinnedToolIds(readPinnedToolsPref());
         this.followActiveRecord = readFollowActiveRecordPref(this.orgInfo.orgId || 'default');
         this.preResolveFullWorkspaceUrl();
+        this.ensureToolLoaded(this.activeTab);
 
         if (this.recordId && isValidSalesforceId(this.recordId)) {
             const id18 = to18CharId(this.recordId);
@@ -359,10 +397,38 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         }
     }
 
+    renderedCallback() {
+        if (this._pendingToolActions.size > 0) {
+            Array.from(this._pendingToolActions.keys()).forEach((toolId) => {
+                if (this.getToolElement(toolId)) {
+                    this.flushPendingToolWork(toolId);
+                }
+            });
+        }
+        const pendingSnapshotIds = Object.keys(this._pendingToolSnapshots);
+        if (pendingSnapshotIds.length > 0) {
+            pendingSnapshotIds.forEach((toolId) => {
+                if (this.getToolElement(toolId)) {
+                    this.flushPendingToolWork(toolId);
+                }
+            });
+        }
+        if (this.isCommandPaletteOpen && this.commandPaletteCtor && !this._commandPaletteFocusedForOpen) {
+            const paletteEl = this.getToolElement('command-palette');
+            if (paletteEl && typeof paletteEl.focusInput === 'function') {
+                this._commandPaletteFocusedForOpen = true;
+                paletteEl.focusInput();
+            }
+        }
+        if (!this.isCommandPaletteOpen) {
+            this._commandPaletteFocusedForOpen = false;
+        }
+    }
+
     disconnectedCallback() {
-        this.template.querySelector('c-sf-data-import')?.stopActiveImport();
-        this.template.querySelector('c-sf-event-streamer')?.unsubscribeAll();
-        this.template.querySelector('c-sf-org-health')?.stopAutoRefresh();
+        this.getToolElement('import')?.stopActiveImport?.();
+        this.getToolElement('events')?.unsubscribeAll?.();
+        this.getToolElement('health')?.stopAutoRefresh?.();
         if (this._exceptionLogPollTimer) {
             clearInterval(this._exceptionLogPollTimer);
             this._exceptionLogPollTimer = null;
@@ -409,17 +475,27 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         if (!event || !this.hasDevToolsAccess) return;
 
         if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-            if (String(event.key || '').toLowerCase() === 'k') {
+            const keyLower = String(event.key || '').toLowerCase();
+            if (keyLower === 'k') {
                 event.preventDefault();
                 if (this.safetyModal.isOpen) return;
-                this.isUserPopoverOpen = false;
-                this.isPopOutMenuOpen = false;
-                this.isCommandPaletteOpen = !this.isCommandPaletteOpen;
                 if (this.isCommandPaletteOpen) {
-                    Promise.resolve().then(() => {
-                        this.template.querySelector('c-sf-command-palette')?.focusInput();
-                    });
+                    this.isCommandPaletteOpen = false;
+                } else {
+                    this.handleOpenCommandPalette();
                 }
+                return;
+            }
+            if (keyLower === 'b') {
+                event.preventDefault();
+                if (this.safetyModal.isOpen) return;
+                this.handleToggleRail();
+                return;
+            }
+            if (keyLower === 'u') {
+                event.preventDefault();
+                if (this.safetyModal.isOpen) return;
+                this.handleToggleUserPopover();
                 return;
             }
         }
@@ -435,6 +511,10 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             }
             if (this.isPopOutMenuOpen) {
                 this.isPopOutMenuOpen = false;
+                return;
+            }
+            if (this.isOrgStatusPopoverOpen) {
+                this.isOrgStatusPopoverOpen = false;
                 return;
             }
             if (this.isUserPopoverOpen) {
@@ -506,8 +586,9 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                         this.applyPendingHandoffBridgeState();
                     }
                 }
-            } else if (typeof state.c__tab === 'string' && VALID_WORKSPACE_TABS.has(state.c__tab)) {
+            } else if (typeof state.c__tab === 'string' && VALID_TOOL_IDS.has(state.c__tab)) {
                 this.activeTab = state.c__tab;
+                this.ensureToolLoaded(this.activeTab);
             }
         }
 
@@ -631,7 +712,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     get themeToggleClass() {
-        return `theme-toggle-btn${this.isDarkMode ? ' active' : ''}`;
+        return `theme-toggle-btn header-icon-btn${this.isDarkMode ? ' active' : ''}`;
     }
 
     get themeToggleIcon() {
@@ -697,7 +778,15 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     get safeModeBtnClass() {
-        return `safe-mode-trigger ${this.isSafeMode ? 'locked' : 'unlocked'}`;
+        return `safe-mode-trigger header-icon-btn ${this.isSafeMode ? 'locked' : 'unlocked'}`;
+    }
+
+    get safeModeIcon() {
+        return this.isSafeMode ? 'utility:lock' : 'utility:unlock';
+    }
+
+    get safeModeIconVariant() {
+        return this.isSafeMode ? '' : 'inverse';
     }
 
     get safeModeBtnLabel() {
@@ -988,22 +1077,49 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     handleBridgeCometdEvent(evt) {
-        this.template.querySelector('c-sf-event-streamer')?.receiveBridgeEvent(evt);
+        this.getToolElement('events')?.receiveBridgeEvent?.(evt);
     }
 
     handleBridgeCometdError(err) {
-        this.template.querySelector('c-sf-event-streamer')?.receiveBridgeError(err);
+        this.getToolElement('events')?.receiveBridgeError?.(err);
+    }
+
+    hydrateCatalogFromSessionCache() {
+        if (this.allObjectsList.length > 0) return true;
+        const cacheKey = this.getCatalogCacheKey();
+        if (cacheKey && typeof window !== 'undefined' && window.sessionStorage) {
+            try {
+                const raw = window.sessionStorage.getItem(cacheKey);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (
+                        parsed &&
+                        Array.isArray(parsed.sobjects) &&
+                        Number.isFinite(parsed.ts) &&
+                        Date.now() - parsed.ts <= 15 * 60 * 1000
+                    ) {
+                        this.applyGlobalObjectsList(parsed.sobjects);
+                        return true;
+                    }
+                }
+            } catch {
+                // Ignore sessionStorage read/parse errors
+            }
+        }
+        return false;
     }
 
     async initializeCatalogAndContext() {
-        const catalogPromise = this.allObjectsList.length === 0 ? this.loadGlobalObjectsCatalog() : Promise.resolve();
+        this.hydrateCatalogFromSessionCache();
         if (this._pendingRecordId) {
             const pending = this._pendingRecordId;
             this._pendingRecordId = '';
             this.openRecordInInspector(pending, false);
         }
-        await catalogPromise;
-        this.template.querySelector('c-sf-soql-workspace')?.refreshAutocomplete();
+        const activeMeta = getToolById(this.activeTab);
+        if (this.allObjectsList.length === 0 && activeMeta && activeMeta.needsObjectCatalog) {
+            await this.loadGlobalObjectsCatalog();
+        }
     }
 
     getCatalogCacheKey() {
@@ -1026,25 +1142,8 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     async loadGlobalObjectsCatalog() {
         if (this.allObjectsList.length > 0) return;
 
-        const cacheKey = this.getCatalogCacheKey();
-        if (cacheKey && typeof window !== 'undefined' && window.sessionStorage) {
-            try {
-                const raw = window.sessionStorage.getItem(cacheKey);
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    if (
-                        parsed &&
-                        Array.isArray(parsed.sobjects) &&
-                        Number.isFinite(parsed.ts) &&
-                        Date.now() - parsed.ts <= 15 * 60 * 1000
-                    ) {
-                        this.applyGlobalObjectsList(parsed.sobjects);
-                        return;
-                    }
-                }
-            } catch {
-                // Ignore sessionStorage read/parse errors
-            }
+        if (this.hydrateCatalogFromSessionCache()) {
+            return;
         }
 
         if (this._catalogLoadPromise) {
@@ -1069,6 +1168,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 list.sort((a, b) => a.name.localeCompare(b.name));
                 this.applyGlobalObjectsList(list);
 
+                const cacheKey = this.getCatalogCacheKey();
                 if (cacheKey && typeof window !== 'undefined' && window.sessionStorage) {
                     try {
                         window.sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), sobjects: list }));
@@ -1084,6 +1184,9 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         })();
 
         await this._catalogLoadPromise;
+        if (this.activeTab === 'soql') {
+            this.getToolElement('soql')?.refreshAutocomplete?.();
+        }
     }
 
     async getObjectDescribe(objectName, { useToolingApi = false, allowUiFallback = true } = {}) {
@@ -1205,8 +1308,163 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     // =========================================================================
-    // NAVIGATION TABS, HEADER QUICK JUMPER & CROSS-TAB COORDINATION
+    // DYNAMIC TOOL LOADER, PENDING-ACTION QUEUE & LEFT RAIL NAVIGATION
     // =========================================================================
+
+    getToolElement(toolId) {
+        return this.template.querySelector(`[data-tool-component="${toolId}"]`);
+    }
+
+    queueToolAction(toolId, method, args = []) {
+        if (!toolId || !method) return;
+        const list = this._pendingToolActions.get(toolId) || [];
+        list.push({ method, args });
+        this._pendingToolActions.set(toolId, list);
+    }
+
+    flushPendingToolWork(toolId) {
+        const el = this.getToolElement(toolId);
+        if (!el) return;
+        if (this._pendingToolSnapshots[toolId]) {
+            const snap = this._pendingToolSnapshots[toolId];
+            delete this._pendingToolSnapshots[toolId];
+            if (typeof el.restoreWorkspaceSnapshot === 'function') {
+                el.restoreWorkspaceSnapshot(snap);
+            }
+        }
+        if (toolId === 'record' && this._pendingRecordId && !this.bridgeReady) {
+            if (typeof el.setRecordIdInput === 'function') {
+                el.setRecordIdInput(this._pendingRecordId);
+            }
+        }
+        const queued = this._pendingToolActions.get(toolId);
+        if (queued && queued.length > 0) {
+            this._pendingToolActions.delete(toolId);
+            queued.forEach(({ method, args }) => {
+                if (typeof el[method] === 'function') {
+                    el[method](...(args || []));
+                }
+            });
+        }
+    }
+
+    async ensureToolLoaded(toolId) {
+        const tool = getToolById(toolId);
+        if (!tool) return null;
+
+        if (tool.needsObjectCatalog && this.bridgeReady && this.allObjectsList.length === 0) {
+            this.loadGlobalObjectsCatalog();
+        }
+
+        if (this.toolCtors[toolId]) {
+            Promise.resolve().then(() => this.flushPendingToolWork(toolId));
+            return this.toolCtors[toolId];
+        }
+
+        if (this._toolLoadPromises.has(toolId)) {
+            return this._toolLoadPromises.get(toolId);
+        }
+
+        this.loadingTools = { ...this.loadingTools, [toolId]: true };
+        if (this.toolLoadErrors[toolId]) {
+            const nextErrors = { ...this.toolLoadErrors };
+            delete nextErrors[toolId];
+            this.toolLoadErrors = nextErrors;
+        }
+
+        const loadPromise = (async () => {
+            try {
+                const mod = await tool.loader();
+                const ctor = mod && mod.default ? mod.default : mod;
+                if (!ctor) {
+                    throw new Error(`Module for ${tool.label} did not export a component constructor.`);
+                }
+                this.toolCtors = { ...this.toolCtors, [toolId]: ctor };
+                const nextLoading = { ...this.loadingTools };
+                delete nextLoading[toolId];
+                this.loadingTools = nextLoading;
+
+                await Promise.resolve();
+                await Promise.resolve();
+                this.flushPendingToolWork(toolId);
+                return ctor;
+            } catch (err) {
+                const baseMsg = (err && err.message) || `Could not dynamically load ${tool.label}.`;
+                this.toolLoadErrors = { ...this.toolLoadErrors, [toolId]: baseMsg };
+                return null;
+            } finally {
+                this._toolLoadPromises.delete(toolId);
+                if (this.loadingTools[toolId]) {
+                    const nextLoading = { ...this.loadingTools };
+                    delete nextLoading[toolId];
+                    this.loadingTools = nextLoading;
+                }
+            }
+        })();
+
+        this._toolLoadPromises.set(toolId, loadPromise);
+        return loadPromise;
+    }
+
+    handleRetryLoadTool(event) {
+        const toolId = event.currentTarget && event.currentTarget.dataset.tool;
+        if (!toolId) return;
+        const nextErrors = { ...this.toolLoadErrors };
+        delete nextErrors[toolId];
+        this.toolLoadErrors = nextErrors;
+        this.ensureToolLoaded(toolId);
+    }
+
+    async ensureCommandPaletteLoaded() {
+        if (this.commandPaletteCtor) {
+            Promise.resolve().then(() => {
+                this.getToolElement('command-palette')?.focusInput?.();
+            });
+            return this.commandPaletteCtor;
+        }
+        if (this._commandPaletteLoadPromise) {
+            return this._commandPaletteLoadPromise;
+        }
+        this.isLoadingCommandPalette = true;
+        this.commandPaletteLoadError = '';
+        this._commandPaletteLoadPromise = (async () => {
+            try {
+                const mod = await OVERLAY_LOADERS.commandPalette();
+                const ctor = mod && mod.default ? mod.default : mod;
+                if (!ctor) {
+                    throw new Error('Command Palette module did not export a component constructor.');
+                }
+                this.commandPaletteCtor = ctor;
+                this.isLoadingCommandPalette = false;
+                await Promise.resolve();
+                await Promise.resolve();
+                this.getToolElement('command-palette')?.focusInput?.();
+                return ctor;
+            } catch (err) {
+                this.commandPaletteLoadError = (err && err.message) || 'Failed to load Command Palette.';
+                return null;
+            } finally {
+                this._commandPaletteLoadPromise = null;
+                this.isLoadingCommandPalette = false;
+            }
+        })();
+        return this._commandPaletteLoadPromise;
+    }
+
+    invokeToolMethod(toolId, method, args = [], { activate = false, loadIfMissing = true } = {}) {
+        if (activate) {
+            this.switchToTab(toolId);
+        }
+        const el = this.getToolElement(toolId);
+        if (el && typeof el[method] === 'function') {
+            return el[method](...(args || []));
+        }
+        if (loadIfMissing) {
+            this.queueToolAction(toolId, method, args);
+            return this.ensureToolLoaded(toolId);
+        }
+        return undefined;
+    }
 
     get isTabRecord() {
         return this.activeTab === 'record';
@@ -1252,29 +1510,207 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         return !this.isTabHealth;
     }
 
-    get tabRecordClass() {
-        return `nav-tab ${this.isTabRecord ? 'active' : ''}`;
+    get shouldRenderRecordPane() {
+        return Boolean(
+            this.toolCtors.record || this.loadingTools.record || this.toolLoadErrors.record || this.isTabRecord
+        );
     }
-    get tabSoqlClass() {
-        return `nav-tab ${this.isTabSoql ? 'active' : ''}`;
+    get shouldRenderSoqlPane() {
+        return Boolean(this.toolCtors.soql || this.loadingTools.soql || this.toolLoadErrors.soql || this.isTabSoql);
     }
-    get tabImportClass() {
-        return `nav-tab ${this.isTabImport ? 'active' : ''}`;
+    get shouldRenderImportPane() {
+        return Boolean(
+            this.toolCtors.import || this.loadingTools.import || this.toolLoadErrors.import || this.isTabImport
+        );
     }
-    get tabMetadataClass() {
-        return `nav-tab ${this.isTabMetadata ? 'active' : ''}`;
+    get shouldRenderMetadataPane() {
+        return Boolean(
+            this.toolCtors.metadata || this.loadingTools.metadata || this.toolLoadErrors.metadata || this.isTabMetadata
+        );
     }
-    get tabLogsClass() {
-        return `nav-tab ${this.isTabLogs ? 'active' : ''}`;
+    get shouldRenderEventsPane() {
+        return Boolean(
+            this.toolCtors.events || this.loadingTools.events || this.toolLoadErrors.events || this.isTabEvents
+        );
     }
-    get tabUsersClass() {
-        return `nav-tab ${this.isTabUsers ? 'active' : ''}`;
+    get shouldRenderHealthPane() {
+        return Boolean(
+            this.toolCtors.health || this.loadingTools.health || this.toolLoadErrors.health || this.isTabHealth
+        );
     }
-    get tabEventsClass() {
-        return `nav-tab ${this.isTabEvents ? 'active' : ''}`;
+
+    get recordLoadError() {
+        return this.toolLoadErrors.record || '';
     }
-    get tabHealthClass() {
-        return `nav-tab ${this.isTabHealth ? 'active' : ''}`;
+    get soqlLoadError() {
+        return this.toolLoadErrors.soql || '';
+    }
+    get importLoadError() {
+        return this.toolLoadErrors.import || '';
+    }
+    get metadataLoadError() {
+        return this.toolLoadErrors.metadata || '';
+    }
+    get logsLoadError() {
+        return this.toolLoadErrors.logs || '';
+    }
+    get eventsLoadError() {
+        return this.toolLoadErrors.events || '';
+    }
+    get healthLoadError() {
+        return this.toolLoadErrors.health || '';
+    }
+    get usersLoadError() {
+        return this.toolLoadErrors.users || '';
+    }
+
+    get isLoadingRecordTool() {
+        return Boolean(this.loadingTools.record && !this.toolCtors.record);
+    }
+    get isLoadingSoqlTool() {
+        return Boolean(this.loadingTools.soql && !this.toolCtors.soql);
+    }
+    get isLoadingImportTool() {
+        return Boolean(this.loadingTools.import && !this.toolCtors.import);
+    }
+    get isLoadingMetadataTool() {
+        return Boolean(this.loadingTools.metadata && !this.toolCtors.metadata);
+    }
+    get isLoadingLogsTool() {
+        return Boolean(this.loadingTools.logs && !this.toolCtors.logs);
+    }
+    get isLoadingEventsTool() {
+        return Boolean(this.loadingTools.events && !this.toolCtors.events);
+    }
+    get isLoadingHealthTool() {
+        return Boolean(this.loadingTools.health && !this.toolCtors.health);
+    }
+    get isLoadingUsersTool() {
+        return Boolean(this.loadingTools.users && !this.toolCtors.users);
+    }
+
+    get isRailCollapsed() {
+        if (typeof this.railCollapsedPref === 'boolean') {
+            return this.railCollapsedPref;
+        }
+        return this.isInUtilityBar;
+    }
+
+    get isRailExpanded() {
+        return !this.isRailCollapsed;
+    }
+
+    get railClass() {
+        return `workspace-rail ${this.isRailCollapsed ? 'collapsed' : 'expanded'}`;
+    }
+
+    get railCollapseIcon() {
+        return this.isRailCollapsed ? 'utility:chevronright' : 'utility:chevronleft';
+    }
+
+    get railCollapseTitle() {
+        return this.isRailCollapsed
+            ? 'Expand navigation rail (Cmd+B / Ctrl+B)'
+            : 'Collapse navigation rail (Cmd+B / Ctrl+B)';
+    }
+
+    get workspaceToolsForPalette() {
+        return this._workspaceToolsMeta;
+    }
+
+    get railViewModel() {
+        const critical = this.orgHealthStatus?.criticalCount || 0;
+        const failed = this.orgHealthStatus?.failedAsyncCount || 0;
+        const badgesByToolId = {};
+        if (this.eventStreamBadgeLabel) {
+            badgesByToolId.events = {
+                label: this.eventStreamBadgeLabel,
+                pillClass: 'nav-live-pill',
+                dotClass: 'rail-badge-dot live'
+            };
+        }
+        if (this.orgHealthBadgeLabel) {
+            badgesByToolId.health = {
+                label: this.orgHealthBadgeLabel,
+                pillClass: this.orgHealthBadgeClass,
+                dotClass: critical > 0 || failed > 0 ? 'rail-badge-dot critical' : 'rail-badge-dot warn'
+            };
+        }
+        return buildRailViewModel({
+            activeTab: this.activeTab,
+            pinnedToolIds: this.pinnedToolIds,
+            badgesByToolId
+        });
+    }
+
+    get hasPinnedTools() {
+        return this.railViewModel.pinnedItems.length > 0;
+    }
+
+    get orgStatusTriggerClass() {
+        return `org-status-trigger ${this.bridgeReady ? 'ready' : 'connecting'}${
+            this.isOrgStatusPopoverOpen ? ' active' : ''
+        }`;
+    }
+
+    get orgStatusDotClass() {
+        return `status-dot ${this.bridgeReady ? 'ready' : 'connecting'}`;
+    }
+
+    get orgStatusShortLabel() {
+        if (!this.bridgeReady) {
+            return 'Connecting Bridge...';
+        }
+        return this.orgInfo.username || 'Connected';
+    }
+
+    get orgStatusTriggerTitle() {
+        const parts = [this.bridgeStatusLabel];
+        if (this.apiVersionLabel) parts.push(`API ${this.apiVersionLabel}`);
+        if (this.orgInfo.username) parts.push(this.orgInfo.username);
+        if (this.userProfileName) parts.push(this.userProfileName);
+        return parts.join(' • ');
+    }
+
+    handleToggleRail() {
+        const next = !this.isRailCollapsed;
+        this.railCollapsedPref = next;
+        writeRailCollapsedPref(next);
+    }
+
+    handleTogglePinTool(event) {
+        if (event && typeof event.stopPropagation === 'function') {
+            event.stopPropagation();
+        }
+        const toolId = event && event.currentTarget && event.currentTarget.dataset.tool;
+        if (!toolId || !VALID_TOOL_IDS.has(toolId)) return;
+        const exists = this.pinnedToolIds.includes(toolId);
+        const next = exists ? this.pinnedToolIds.filter((id) => id !== toolId) : [...this.pinnedToolIds, toolId];
+        this.pinnedToolIds = next;
+        writePinnedToolsPref(next);
+    }
+
+    handleToggleOrgStatusPopover() {
+        this.isCommandPaletteOpen = false;
+        this.isUserPopoverOpen = false;
+        this.isPopOutMenuOpen = false;
+        this.isOrgStatusPopoverOpen = !this.isOrgStatusPopoverOpen;
+    }
+
+    handleCloseOrgStatusPopover() {
+        this.isOrgStatusPopoverOpen = false;
+    }
+
+    handleCopyOrgId() {
+        if (this.orgInfo && this.orgInfo.orgId) {
+            this.copyToClipboard(this.orgInfo.orgId, 'Org ID copied!');
+        }
+    }
+
+    handleCopyUsername() {
+        if (this.orgInfo && this.orgInfo.username) {
+            this.copyToClipboard(this.orgInfo.username, 'Username copied!');
+        }
     }
 
     get eventStreamBadgeLabel() {
@@ -1301,7 +1737,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     get quickUserTriggerClass() {
-        return `quick-user-trigger ${this.isUserPopoverOpen ? 'active' : ''}`;
+        return `quick-user-trigger header-icon-btn${this.isUserPopoverOpen ? ' active' : ''}`;
     }
 
     get selectedUserViewModel() {
@@ -1356,11 +1792,13 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     switchToTab(tab) {
-        if (!tab) return;
+        if (!tab || !VALID_TOOL_IDS.has(tab)) return;
         this.isUserPopoverOpen = false;
+        this.isOrgStatusPopoverOpen = false;
         this.activeTab = tab;
+        this.ensureToolLoaded(tab);
         if (tab === 'soql') {
-            this.template.querySelector('c-sf-soql-workspace')?.refreshAutocomplete();
+            this.invokeToolMethod('soql', 'refreshAutocomplete', [], { loadIfMissing: false });
         } else if (tab === 'logs' && this.debugLogs.length === 0 && this.bridgeReady) {
             this.handleRefreshDebugLogs();
         } else if (tab === 'users' && this.bridgeReady) {
@@ -1377,7 +1815,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     syncRecordInspectorInput(recordId) {
-        this.template.querySelector('c-sf-record-inspector')?.setRecordIdInput(recordId);
+        this.getToolElement('record')?.setRecordIdInput?.(recordId);
     }
 
     openRecordInInspector(recordId, switchTab = true) {
@@ -1385,11 +1823,15 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         const id18 = to18CharId(recordId);
         this.activeRecordId = id18;
         if (switchTab) {
-            this.activeTab = 'record';
+            this.switchToTab('record');
         }
-        const inspector = this.template.querySelector('c-sf-record-inspector');
-        if (inspector) {
+        const inspector = this.getToolElement('record');
+        if (inspector && typeof inspector.inspect === 'function') {
             inspector.inspect(id18);
+            return;
+        }
+        if (switchTab || this.activeTab === 'record' || this.followActiveRecord) {
+            this.invokeToolMethod('record', 'inspect', [id18], { activate: switchTab, loadIfMissing: true });
         } else {
             this._pendingRecordId = id18;
         }
@@ -1422,7 +1864,11 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     get followRecordBtnClass() {
-        return `follow-record-trigger ${this.followActiveRecord ? 'active' : ''}`;
+        return `follow-record-trigger header-icon-btn${this.followActiveRecord ? ' active' : ''}`;
+    }
+
+    get followRecordIconVariant() {
+        return this.followActiveRecord ? '' : 'inverse';
     }
 
     get followRecordBtnLabel() {
@@ -1672,6 +2118,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     handleTogglePopOutMenu() {
         this.isUserPopoverOpen = false;
+        this.isOrgStatusPopoverOpen = false;
         this.isCommandPaletteOpen = false;
         this.isPopOutMenuOpen = !this.isPopOutMenuOpen;
     }
@@ -1682,12 +2129,14 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     captureWorkspaceSnapshot() {
         const recId = this.activeRecordId || this.recordId || '';
-        const recordInspector = this.template.querySelector('c-sf-record-inspector')?.getWorkspaceSnapshot?.() || null;
-        const soql = this.template.querySelector('c-sf-soql-workspace')?.getWorkspaceSnapshot?.() || null;
-        const dataImport = this.template.querySelector('c-sf-data-import')?.getWorkspaceSnapshot?.() || null;
-        const metadata = this.template.querySelector('c-sf-metadata-explorer')?.getWorkspaceSnapshot?.() || null;
-        const events = this.template.querySelector('c-sf-event-streamer')?.getWorkspaceSnapshot?.() || null;
-        const orgHealth = this.template.querySelector('c-sf-org-health')?.getWorkspaceSnapshot?.() || null;
+        const readSnapshot = (toolId) =>
+            this.getToolElement(toolId)?.getWorkspaceSnapshot?.() || this._pendingToolSnapshots[toolId] || null;
+        const recordInspector = readSnapshot('record');
+        const soql = readSnapshot('soql');
+        const dataImport = readSnapshot('import');
+        const metadata = readSnapshot('metadata');
+        const events = readSnapshot('events');
+        const orgHealth = readSnapshot('health');
 
         return {
             activeTab: this.activeTab || 'record',
@@ -1759,7 +2208,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     finalizeOriginAfterPopOut({ hasActiveStreams, truncatedFields, runningImportContinues }) {
         if (hasActiveStreams) {
-            this.template.querySelector('c-sf-event-streamer')?.unsubscribeAll();
+            this.getToolElement('events')?.unsubscribeAll?.();
         }
         if (this._utilityId) {
             Promise.resolve(minimize(this._utilityId)).catch(() => {});
@@ -1841,9 +2290,10 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     applyPendingHandoffUiState(snapshot) {
         if (!snapshot || typeof snapshot !== 'object') return;
-        if (typeof snapshot.activeTab === 'string' && VALID_WORKSPACE_TABS.has(snapshot.activeTab)) {
+        if (typeof snapshot.activeTab === 'string' && VALID_TOOL_IDS.has(snapshot.activeTab)) {
             this.activeTab = snapshot.activeTab;
         }
+        this.ensureToolLoaded(this.activeTab);
         if (typeof snapshot.isSafeMode === 'boolean') {
             this._handoffSafeMode = snapshot.isSafeMode;
             this.isSafeMode = snapshot.isSafeMode;
@@ -1886,23 +2336,37 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     restoreChildSnapshots(snapshot) {
         if (!snapshot || typeof snapshot !== 'object' || this._childSnapshotsRestored) return;
         this._childSnapshotsRestored = true;
-        if (snapshot.recordInspector) {
-            this.template.querySelector('c-sf-record-inspector')?.restoreWorkspaceSnapshot?.(snapshot.recordInspector);
+        const snapshotMap = [
+            ['record', snapshot.recordInspector],
+            ['soql', snapshot.soql],
+            ['import', snapshot.dataImport],
+            ['metadata', snapshot.metadata],
+            ['events', snapshot.events],
+            ['health', snapshot.orgHealth]
+        ];
+        snapshotMap.forEach(([toolId, toolSnap]) => {
+            if (!toolSnap) return;
+            const el = this.getToolElement(toolId);
+            if (el && typeof el.restoreWorkspaceSnapshot === 'function') {
+                el.restoreWorkspaceSnapshot(toolSnap);
+            } else {
+                this._pendingToolSnapshots[toolId] = toolSnap;
+            }
+        });
+        this.ensureToolLoaded(this.activeTab);
+        if (
+            snapshot.events &&
+            Array.isArray(snapshot.events.activeChannels) &&
+            snapshot.events.activeChannels.length > 0
+        ) {
+            this.ensureToolLoaded('events');
         }
-        if (snapshot.soql) {
-            this.template.querySelector('c-sf-soql-workspace')?.restoreWorkspaceSnapshot?.(snapshot.soql);
-        }
-        if (snapshot.dataImport) {
-            this.template.querySelector('c-sf-data-import')?.restoreWorkspaceSnapshot?.(snapshot.dataImport);
-        }
-        if (snapshot.metadata) {
-            this.template.querySelector('c-sf-metadata-explorer')?.restoreWorkspaceSnapshot?.(snapshot.metadata);
-        }
-        if (snapshot.events) {
-            this.template.querySelector('c-sf-event-streamer')?.restoreWorkspaceSnapshot?.(snapshot.events);
-        }
-        if (snapshot.orgHealth) {
-            this.template.querySelector('c-sf-org-health')?.restoreWorkspaceSnapshot?.(snapshot.orgHealth);
+        if (
+            snapshot.orgHealth &&
+            ((Array.isArray(snapshot.orgHealth.watchedJobIds) && snapshot.orgHealth.watchedJobIds.length > 0) ||
+                Number(snapshot.orgHealth.autoRefreshSeconds) > 0)
+        ) {
+            this.ensureToolLoaded('health');
         }
     }
 
@@ -1977,11 +2441,11 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             this.activeRecordId &&
             recordIds.some((id) => isSameRecord(id, this.activeRecordId))
         ) {
-            const inspector = this.template.querySelector('c-sf-record-inspector');
+            const inspector = this.getToolElement('record');
             if (
                 inspector &&
                 (this.activeTab === 'record' ||
-                    isSameRecord(inspector.getWorkspaceSnapshot()?.recordId, this.activeRecordId))
+                    isSameRecord(inspector.getWorkspaceSnapshot?.()?.recordId, this.activeRecordId))
             ) {
                 inspector.inspect(this.activeRecordId, true);
             }
@@ -2064,34 +2528,29 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     handleOpenQueryEvent(event) {
         const query = event.detail && event.detail.query;
         if (!query) return;
-        this.switchToTab('soql');
-        this.template.querySelector('c-sf-soql-workspace')?.openQuery(query, { autoExecute: false });
+        this.invokeToolMethod('soql', 'openQuery', [query, { autoExecute: false }], { activate: true });
     }
 
     handleSendToImportEvent(event) {
         const detail = event.detail || {};
-        this.switchToTab('import');
-        this.template.querySelector('c-sf-data-import')?.loadExternalImport(detail);
+        this.invokeToolMethod('import', 'loadExternalImport', [detail], { activate: true });
     }
 
     handleOpenImportFromMetadataEvent(event) {
         const objectName = event.detail && event.detail.objectName;
         if (!objectName) return;
-        this.switchToTab('import');
-        this.template.querySelector('c-sf-data-import')?.selectObject(objectName);
+        this.invokeToolMethod('import', 'selectObject', [objectName], { activate: true });
     }
 
     handleOpenEventsFromMetadataEvent(event) {
         const detail = event.detail || {};
-        this.switchToTab('events');
-        this.template.querySelector('c-sf-event-streamer')?.openChannel(detail);
+        this.invokeToolMethod('events', 'openChannel', [detail], { activate: true });
     }
 
     handleOpenMetadataFromEvents(event) {
         const objectName = event.detail && event.detail.objectName;
         if (!objectName) return;
-        this.switchToTab('metadata');
-        this.template.querySelector('c-sf-metadata-explorer')?.selectObject(objectName);
+        this.invokeToolMethod('metadata', 'selectObject', [objectName], { activate: true });
     }
 
     handleEventStreamStatusChange(event) {
@@ -2296,10 +2755,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 this.loadDebugLogBody(alert.logId);
             }
         } else if (alert.source === 'health') {
-            this.switchToTab('health');
-            Promise.resolve().then(() => {
-                this.template.querySelector('c-sf-org-health')?.focusAsyncJob(alert.jobId);
-            });
+            this.invokeToolMethod('health', 'focusAsyncJob', [alert.jobId], { activate: true });
         } else if (alert.source === 'events') {
             this.switchToTab('events');
         }
@@ -2426,11 +2882,25 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     handleOpenCommandPalette() {
         this.isUserPopoverOpen = false;
+        this.isOrgStatusPopoverOpen = false;
         this.isPopOutMenuOpen = false;
+        if (
+            !this.getToolElement('soql') &&
+            (this.paletteSavedQueries.length === 0 || this.paletteQueryHistory.length === 0)
+        ) {
+            const stored = readStoredSoqlQueries();
+            if (this.paletteSavedQueries.length === 0 && stored.savedQueries.length > 0) {
+                this.paletteSavedQueries = stored.savedQueries;
+            }
+            if (this.paletteQueryHistory.length === 0 && stored.queryHistory.length > 0) {
+                this.paletteQueryHistory = stored.queryHistory;
+            }
+        }
         this.isCommandPaletteOpen = true;
-        Promise.resolve().then(() => {
-            this.template.querySelector('c-sf-command-palette')?.focusInput();
-        });
+        this.ensureCommandPaletteLoaded();
+        if (this.bridgeReady && this.allObjectsList.length === 0) {
+            this.loadGlobalObjectsCatalog();
+        }
     }
 
     handleCloseCommandPalette() {
@@ -2566,19 +3036,22 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                     obj = await this.resolveObjectNameFromId(cmd.recordId);
                 }
                 const targetObj = obj || 'Account';
-                this.switchToTab('soql');
-                this.template
-                    .querySelector('c-sf-soql-workspace')
-                    ?.openQuery(
+                this.invokeToolMethod(
+                    'soql',
+                    'openQuery',
+                    [
                         `SELECT Id, CreatedDate, LastModifiedDate FROM ${targetObj} WHERE Id = '${cmd.recordId}'`,
-                        {
-                            autoExecute: true
-                        }
-                    );
+                        { autoExecute: true }
+                    ],
+                    { activate: true }
+                );
                 break;
             }
             case 'switch-tab':
                 this.switchToTab(cmd.tab);
+                break;
+            case 'toggle-rail':
+                this.handleToggleRail();
                 break;
             case 'toggle-safe-mode':
                 this.handleToggleSafeMode();
@@ -2608,8 +3081,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 this.handlePopOutFullWorkspace();
                 break;
             case 'run-saved-query':
-                this.switchToTab('soql');
-                this.template.querySelector('c-sf-soql-workspace')?.openQuery(cmd.query, { autoExecute: true });
+                this.invokeToolMethod('soql', 'openQuery', [cmd.query, { autoExecute: true }], { activate: true });
                 break;
             case 'login-as-user':
                 if (cmd.loginAsUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
@@ -2621,37 +3093,39 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 this.loadSelectedUser(cmd.userId);
                 break;
             case 'open-metadata':
-                this.switchToTab('metadata');
-                this.template.querySelector('c-sf-metadata-explorer')?.selectObject(cmd.objectName);
+                this.invokeToolMethod('metadata', 'selectObject', [cmd.objectName], { activate: true });
                 break;
             case 'query-object':
-                this.switchToTab('soql');
-                this.template
-                    .querySelector('c-sf-soql-workspace')
-                    ?.openQuery(`SELECT Id, Name, CreatedDate FROM ${cmd.objectName} LIMIT 50`, { autoExecute: true });
+                this.invokeToolMethod(
+                    'soql',
+                    'openQuery',
+                    [`SELECT Id, Name, CreatedDate FROM ${cmd.objectName} LIMIT 50`, { autoExecute: true }],
+                    { activate: true }
+                );
                 break;
             case 'import-object':
-                this.switchToTab('import');
-                this.template.querySelector('c-sf-data-import')?.selectObject(cmd.objectName);
+                this.invokeToolMethod('import', 'selectObject', [cmd.objectName], { activate: true });
                 break;
             case 'open-events':
-                this.switchToTab('events');
-                this.template.querySelector('c-sf-event-streamer')?.openChannel({
-                    channel: cmd.channel || '',
-                    channelType: cmd.channelType || '',
-                    openPublisher: Boolean(cmd.openPublisher),
-                    eventApiName: cmd.eventApiName || ''
-                });
+                this.invokeToolMethod(
+                    'events',
+                    'openChannel',
+                    [
+                        {
+                            channel: cmd.channel || '',
+                            channelType: cmd.channelType || '',
+                            openPublisher: Boolean(cmd.openPublisher),
+                            eventApiName: cmd.eventApiName || ''
+                        }
+                    ],
+                    { activate: true }
+                );
                 break;
             case 'open-health':
-                this.switchToTab('health');
-                this.template.querySelector('c-sf-org-health')?.openSection(cmd.section || 'limits');
+                this.invokeToolMethod('health', 'openSection', [cmd.section || 'limits'], { activate: true });
                 break;
             case 'diff-console-tabs':
-                this.switchToTab('record');
-                Promise.resolve().then(() => {
-                    this.template.querySelector('c-sf-record-inspector')?.openConsoleTabsDiff();
-                });
+                this.invokeToolMethod('record', 'openConsoleTabsDiff', [], { activate: true });
                 break;
             default:
                 break;
@@ -2914,21 +3388,21 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     handleToggleUserPopover() {
         this.isCommandPaletteOpen = false;
+        this.isOrgStatusPopoverOpen = false;
         this.isPopOutMenuOpen = false;
         this.isUserPopoverOpen = !this.isUserPopoverOpen;
         if (this.isUserPopoverOpen) {
+            this.ensureToolLoaded('users').then(() => {
+                if (this.isUserPopoverOpen) {
+                    this.getToolElement('quick-users')?.focusSearch?.();
+                }
+            });
             if (this.bridgeReady) {
                 if (this.userSearchResults.length === 0) {
                     this.runUserSearch();
                 }
                 this.ensureUserDebugLevelsLoaded();
             }
-            Promise.resolve().then(() => {
-                const cmp = this.template.querySelector('.quick-user-popover c-sf-user-quick-actions');
-                if (cmp && typeof cmp.focusSearch === 'function') {
-                    cmp.focusSearch();
-                }
-            });
         }
     }
 
@@ -2937,14 +3411,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     handleExpandUsersTab() {
-        this.isUserPopoverOpen = false;
-        this.activeTab = 'users';
-        if (this.bridgeReady) {
-            if (this.userSearchResults.length === 0) {
-                this.runUserSearch();
-            }
-            this.ensureUserDebugLevelsLoaded();
-        }
+        this.switchToTab('users');
     }
 
     async ensureUserDebugLevelsLoaded() {
@@ -3394,11 +3861,10 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     handleViewUserLogs(event) {
         const { userId, userName } = event.detail || {};
         if (!userId) return;
-        this.isUserPopoverOpen = false;
         this.logFilterUserId = to18CharId(userId) || userId;
         this.logFilterUserName = userName || this.logFilterUserId;
         this.logListFilter = '';
-        this.activeTab = 'logs';
+        this.switchToTab('logs');
         if (this.bridgeReady) {
             this.handleRefreshDebugLogs();
         }

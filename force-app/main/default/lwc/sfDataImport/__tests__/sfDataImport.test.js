@@ -140,4 +140,35 @@ describe('c-sf-data-import', () => {
         expect(modifiedHandler).toHaveBeenCalledTimes(2);
         expect(modifiedHandler.mock.calls[1][0].detail.affectedActiveRecord).toBe(false);
     });
+
+    it('suppresses premature empty-state validation banners and renders structured callouts once rows are loaded', async () => {
+        const el = createElement('c-sf-data-import', { is: SfDataImport });
+        el.bridgeReady = true;
+        el.isActiveTab = true;
+        el.readOnlyMode = false;
+        el.allObjectsList = [{ name: 'Account', label: 'Account', keyPrefix: '001' }];
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(ACCOUNT_DESCRIBE);
+        document.body.appendChild(el);
+        await flushPromises();
+
+        // Empty state: calm inline hint instead of red error or unmapped-field warning banners
+        expect(el.shadowRoot.querySelector('.error-banner')).toBeNull();
+        expect(el.shadowRoot.querySelector('.warn-banner')).toBeNull();
+        const emptyHint = el.shadowRoot.querySelector('.import-empty-hint');
+        expect(emptyHint).not.toBeNull();
+        expect(emptyHint.textContent).toContain('Paste or upload rows above');
+
+        // Paste rows missing required Name field -> structured warning list renders without pipe separator
+        const editor = el.shadowRoot.querySelector('textarea.import-data-editor');
+        editor.value = 'Industry\nTechnology';
+        editor.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        expect(el.shadowRoot.querySelector('.import-empty-hint')).toBeNull();
+        const warnCallout = el.shadowRoot.querySelector('.warn-banner.preflight-callout');
+        expect(warnCallout).not.toBeNull();
+        expect(warnCallout.querySelector('.callout-list li').textContent).toContain(
+            'Required createable field(s) not mapped: Name'
+        );
+    });
 });
