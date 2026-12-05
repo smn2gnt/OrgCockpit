@@ -311,4 +311,161 @@ describe('c-sf-record-inspector', () => {
         expect(leftInput.value).toBe('0015g00000TAB02AA2');
         expect(rightInput.value).toBe('0015g00000TAB01AA1');
     });
+
+    it('simulates dirty inline edits via Savepoint dry-run and launches Formula Playground from fx button', async () => {
+        const describeWithFormula = {
+            ...ACCOUNT_DESCRIBE,
+            fields: [
+                ...ACCOUNT_DESCRIBE.fields,
+                {
+                    name: 'Summary__c',
+                    label: 'Summary',
+                    type: 'string',
+                    custom: true,
+                    calculated: true,
+                    calculatedFormula: 'Name & " (" & TEXT(Industry) & ")"',
+                    updateable: false
+                }
+            ]
+        };
+
+        const simulateDmlFn = jest.fn(async () =>
+            JSON.stringify({
+                rolledBack: true,
+                operation: 'update',
+                objectApiName: 'Account',
+                durationMs: 18,
+                summary: {
+                    total: 1,
+                    succeeded: 1,
+                    failed: 0,
+                    changedRecordCount: 1,
+                    totalFieldChanges: 2,
+                    automationChanges: 0,
+                    formulaChanges: 1
+                },
+                limits: {
+                    queries: { used: 1, max: 100, pct: 1 },
+                    queryRows: { used: 1, max: 50000, pct: 0 },
+                    dmlStatements: { used: 1, max: 150, pct: 0.7 },
+                    dmlRows: { used: 1, max: 10000, pct: 0 },
+                    cpuTimeMs: { used: 12, max: 10000, pct: 0.1 },
+                    heapSizeBytes: { used: 1024, max: 6291456, pct: 0 }
+                },
+                sideEffectWarnings: [{ severity: 'advisory', message: 'Rolled back via Savepoint.' }],
+                rows: [
+                    {
+                        rowNumber: 1,
+                        recordId: '0015g00000ABCDEAA5',
+                        success: true,
+                        action: 'Updated',
+                        diffs: [
+                            {
+                                apiName: 'Name',
+                                label: 'Account Name',
+                                changed: true,
+                                changeSource: 'USER_INPUT',
+                                beforeValue: 'Acme Corp',
+                                afterValue: 'Acme Simulated'
+                            },
+                            {
+                                apiName: 'Summary__c',
+                                label: 'Summary',
+                                changed: true,
+                                changeSource: 'FORMULA_ROLLUP',
+                                beforeValue: 'Acme Corp (Tech)',
+                                afterValue: 'Acme Simulated (Tech)'
+                            }
+                        ]
+                    }
+                ]
+            })
+        );
+
+        const evaluateFormulaFn = jest.fn(async () =>
+            JSON.stringify({
+                valid: true,
+                objectApiName: 'Account',
+                returnType: 'STRING',
+                autoDetected: true,
+                referencedFields: ['Name', 'Industry'],
+                referencedFieldMeta: [
+                    { apiName: 'Name', label: 'Account Name', type: 'string' },
+                    { apiName: 'Industry', label: 'Industry', type: 'picklist' }
+                ],
+                rows: [
+                    {
+                        recordId: '0015g00000ABCDEAA5',
+                        displayName: 'Acme Corp',
+                        referencedValues: { Name: 'Acme Simulated', Industry: 'Tech' },
+                        value: 'Acme Simulated (Tech)',
+                        formattedValue: 'Acme Simulated (Tech)',
+                        isNull: false,
+                        error: ''
+                    }
+                ],
+                summary: { evaluatedCount: 1, nullCount: 0, errorCount: 0, durationMs: 9, cpuTimeMs: 4, queriesUsed: 1 }
+            })
+        );
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(describeWithFormula);
+        el.restRequestFn = jest.fn(async () => ({
+            body: {
+                Id: '0015g00000ABCDEAA5',
+                Name: 'Acme Corp',
+                Industry: 'Tech',
+                Active__c: true,
+                Summary__c: 'Acme Corp (Tech)'
+            }
+        }));
+        el.simulateDmlFn = simulateDmlFn;
+        el.evaluateFormulaFn = evaluateFormulaFn;
+
+        document.body.appendChild(el);
+        await flushPromises();
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises(8);
+
+        // Enable inline edit & modify Name
+        const editChip = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+            b.textContent.includes('Inline Edit')
+        );
+        editChip.click();
+        await flushPromises();
+
+        const nameInput = el.shadowRoot.querySelector('input[data-field="Name"]');
+        nameInput.value = 'Acme Simulated';
+        nameInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        // Click Simulate (Dry Run)
+        const simBtn = el.shadowRoot.querySelector('lightning-button[data-action="simulate-record-edits"]');
+        expect(simBtn).not.toBeNull();
+        simBtn.click();
+        await flushPromises(12);
+
+        expect(simulateDmlFn).toHaveBeenCalledTimes(1);
+        const simReq = JSON.parse(simulateDmlFn.mock.calls[0][0].requestJson);
+        expect(simReq.operation).toBe('update');
+        expect(simReq.records[0].Name).toBe('Acme Simulated');
+
+        const drawer = el.shadowRoot.querySelector('c-sf-simulation-drawer');
+        expect(drawer).not.toBeNull();
+        expect(drawer.shadowRoot.textContent).toContain('Acme Simulated (Tech)');
+
+        // Click 'fx' button on Summary__c formula row -> opens & evaluates Formula Playground
+        const fxBtn = el.shadowRoot.querySelector('button.formula-test-btn');
+        expect(fxBtn).not.toBeNull();
+        fxBtn.click();
+        await flushPromises(12);
+
+        expect(evaluateFormulaFn).toHaveBeenCalledTimes(1);
+        const playground = el.shadowRoot.querySelector('c-sf-formula-playground');
+        expect(playground).not.toBeNull();
+        expect(playground.shadowRoot.textContent).toContain('Acme Simulated (Tech)');
+    });
 });

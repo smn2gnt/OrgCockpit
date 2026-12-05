@@ -34,8 +34,9 @@ Inspect all fields on any record, run SOQL/SOSL queries with context-aware autoc
 
 - View **every accessible field** on any Salesforce record (including fields omitted from page layouts).
 - Filter fields by label, API name, value, data type, **Hide Null / Blank**, **Custom Only (`__c`)**, **Formulas Only**, and **Editable Only**.
-- Inline edit values directly (checkboxes, picklists, text/numbers/dates) and save via REST `PATCH` / UI API.
+- Inline edit values directly (checkboxes, picklists, text/numbers/dates) and save via REST `PATCH` / UI API, or run **Simulate (Dry Run)** first to preview every formula, trigger, Flow, and rollup side effect with zero database writes.
 - **Quick Record ID Jumper & 15 ↔ 18-char Converter:** Paste any 15- or 18-character ID in the Global Search / Command Palette (`Cmd+K` / `Ctrl+K`) or Record Inspector to convert to a case-safe 18-char ID and jump straight to the record.
+- **Dynamic Formula Playground (`Formula.builder()`):** Click **Formula Playground** or the `fx` button next to any formula field to test or modify Salesforce formula expressions live against the current record (including unsaved inline edits).
 - Quick Record Finder by Object API Name + Name, clickable reference IDs to traverse related records, and 1-click JSON/CSV export.
 
 ### 2. Data Export (SOQL / SOSL)
@@ -109,6 +110,18 @@ Inspect all fields on any record, run SOQL/SOSL queries with context-aware autoc
 - **Org Limits Dashboard (`GET /limits/`):** Visualizes core limits (`DailyApiRequests`, `DailyBulkV2QueryJobs`, `DataStorageMB`, `FileStorageMB`, `SingleEmail`, `HourlyTimeBasedWorkflow`) alongside all org limits with configurable Warning/Critical thresholds, threshold alert banners, nested sub-limit breakdowns, category/search filters, auto-refresh polling (`5s–60s`), and CSV/JSON export.
 - **Async Apex Queue Monitor (`AsyncApexJob`):** Inspects Batch Apex, Queueable, Future, and Scheduled Apex jobs with progress bars, Flex Queue (`Holding / 100`) counter, duration calculation, `ExtendedStatus` error trace viewer, 1-click SOQL history query, and `System.abortJob` cancellation via Tooling API `executeAnonymous` (gated by Safe Mode and typed `ABORT` confirmation in Production).
 - **Scheduled Jobs (`CronTrigger` / `CronJobDetail`):** Lists scheduled jobs with decoded job types (`Scheduled Apex`, `Scheduled Flow`, `Batch Job`, etc.), cron expressions, next/previous fire times, execution counts, and abort controls.
+
+### 10. True Transaction Dry-Run / "What-If" Simulator (`Savepoint` + `Database.rollback` + Live Log Attribution)
+
+- Available before saving inline edits in **Record Inspector** or **SOQL Grid**, and before executing batches in **Data Import** (**Simulate (Dry Run)**).
+- Executes real DML (`Database.insert` / `update` / `upsert` / `delete` with `allOrNone`) inside an Apex `Savepoint`, re-queries mutated records (and Master-Detail parent rollup fields) inside the same transaction, captures exact governor limits consumed (`SOQL Queries`, `Query Rows`, `DML Statements`, `DML Rows`, `CPU Time`, `Heap Size`, plus async/callout/event telemetry), and rolls back unconditionally in a `finally` block.
+- **Automatic Debug Log Capture & Attribution:** Optionally creates a short-lived `USER_DEBUG` `TraceFlag` (deleted automatically after completion if created by OrgCockpit), correlates the exact `ApexLog` via transaction markers, attributes field changes to specific Flows, Apex Triggers, or Workflow Field Updates, surfaces cascading DML on other objects, and opens the full log in **Debug Logs & Replay Debugger** in 1 click.
+- Displays an explicit warning for non-transactional side effects (`Publish Immediately` Platform Events, callouts, and Auto-Number increments) that Salesforce cannot roll back.
+
+### 11. Dynamic Formula Playground (`Formula.builder()`)
+
+- Embedded in **Record Inspector**, **Object & Field Metadata Explorer** (dedicated sub-tab + **Test in Playground** on formula fields), and **SOQL Workspace** (batch evaluation across returned query rows).
+- Evaluates any Salesforce formula expression live using Apex `Formula.builder()` (`FormulaEval`) without deploying metadata — displaying the resolved **Return Type** (`Auto-Detect` or explicit `FormulaReturnType`), **Referenced Fields** (`getReferencedFields()`), live single-record values (with optional unsaved draft overrides), or batch results across SOQL queries and result sets with CSV/JSON export.
 
 ---
 

@@ -32,8 +32,10 @@ Requests from any non-Salesforce origin or without the expected message envelope
 ### 4. Access Control & Permissions
 
 - **Custom Permission Gate:** The `orgCockpitConsole` LWC checks `@salesforce/customPermission/OrgCockpit_Access` at initialization. Users without this permission see an "Access Restricted" screen and the Visualforce bridge iframe is never mounted.
-- **Permission Set Assignment:** Access to the `OrgCockpit` Lightning App, `OrgCockpit` Tab, `OrgCockpit_Access` Custom Permission, and `OrgCockpitBridge` Visualforce Page is bundled in the `OrgCockpit` Permission Set.
-- **Native Salesforce CRUD / FLS / Sharing:** Every REST, UI API, Tooling API, and Bulk API 2.0 request runs strictly as the logged-in user and obeys all org profiles, permission sets, field-level security, sharing rules, and validation rules.
+- **Apex Controller Security (`with sharing` + `USER_MODE`):** `OrgCockpitSimulatorController` and `OrgCockpitFormulaController` run `with sharing`, verify `FeatureManagement.checkPermission('OrgCockpit_Access')` on every invocation, validate object/field accessibility via Schema Describe, and execute formula SOQL queries with `AccessLevel.USER_MODE`.
+- **Savepoint Dry-Run & Non-Transactional Side Effects:** `OrgCockpitSimulatorController.simulateDml` brackets all simulated DML between `Database.setSavepoint()` and `Database.rollback(sp)` inside a `finally` block so zero database record mutations persist. Temporary `TraceFlag` records created for log attribution are deleted in `finally` without touching pre-existing user trace flags. Because Salesforce cannot roll back non-transactional side effects (`Publish Immediately` Platform Events, external HTTP callouts, and Auto-Number increments), OrgCockpit displays explicit warnings in the simulation drawer and requires confirmation before running dry-runs in Production orgs.
+- **Permission Set Assignment:** Access to the `OrgCockpit` Lightning App, `OrgCockpit` Tab, `OrgCockpit_Access` Custom Permission, `OrgCockpitBridge` Visualforce Page, and Apex controllers is bundled in the `OrgCockpit` Permission Set.
+- **Native Salesforce CRUD / FLS / Sharing:** Every REST, UI API, Tooling API, Apex, and Bulk API 2.0 request runs strictly as the logged-in user and obeys all org profiles, permission sets, field-level security, sharing rules, and validation rules.
 
 ### 5. Production vs. Sandbox Guardrails & Read-Only Safe Mode
 

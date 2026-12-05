@@ -842,7 +842,7 @@ public with sharing class OrgCockpitSimulatorController {
             try {
                 Decimal da = Decimal.valueOf(String.valueOf(a));
                 Decimal db = Decimal.valueOf(String.valueOf(b));
-                return da.compareTo(db) == 0;
+                return da == db;
             } catch (Exception ignored) {
                 // Fall back to string comparison
             }

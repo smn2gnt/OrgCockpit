@@ -2,6 +2,7 @@ import { LightningElement, api } from 'lwc';
 import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import USER_ID from '@salesforce/user/Id';
+import simulateDmlApex from '@salesforce/apex/OrgCockpitSimulatorController.simulateDml';
 import {
     buildCsvString,
     coerceValueForFieldType,
@@ -10,6 +11,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
+import { runSimulatedTransactionWithLog } from 'c/sfSimulationService';
 import { updateSoqlAutocomplete } from './soqlAutocomplete';
 import { makeSuggestion } from './soqlSuggestions';
 import { extractFromObject, maskQuotedStrings, readSoqlProjection, replaceFieldsAll } from './soqlSyntax';
@@ -28,6 +30,8 @@ export default class SfSoqlWorkspace extends LightningElement {
     @api restRequestFn;
     @api getObjectDescribeFn;
     @api confirmWriteFn;
+    @api simulateDmlFn;
+    @api evaluateFormulaFn;
 
     _allObjectsList = [];
     _indexedObjects = [];
@@ -124,6 +128,17 @@ export default class SfSoqlWorkspace extends LightningElement {
 
     _filteredExportCache = null;
     _filteredGridCache = null;
+
+    isFormulaPlaygroundOpen = false;
+    soqlObjectFieldsMeta = [];
+    captureSimulationLog = true;
+    isSimulatingGrid = false;
+    gridSimulationDrawerOpen = false;
+    gridSimulationResult = null;
+    gridSimulationLogAnalysis = null;
+    gridSimulationCapturedLog = null;
+    gridSimulationLogWarning = '';
+    gridSimulationError = '';
 
     connectedCallback() {
         this.loadQueryHistory();
@@ -707,6 +722,36 @@ export default class SfSoqlWorkspace extends LightningElement {
         return this.readOnlyMode && (this.gridInlineEditMode || this.hasDirtyGridEdits);
     }
 
+    get soqlBatchRecordIds() {
+        const rows = this.getAllFilteredExportRows();
+        const ids = [];
+        for (let i = 0; i < rows.length && ids.length < 200; i++) {
+            const rid = rows[i]?._recordId;
+            if (rid && isValidSalesforceId(rid)) {
+                ids.push(to18CharId(rid));
+            }
+        }
+        return ids;
+    }
+
+    get canOpenFormulaPlayground() {
+        return (
+            this.hasQueryResults &&
+            !this.useToolingApi &&
+            !this.isSoslMode &&
+            Boolean(this.detectedFromObject) &&
+            this.soqlBatchRecordIds.length > 0
+        );
+    }
+
+    get formulaPlaygroundBtnLabel() {
+        return this.isFormulaPlaygroundOpen ? 'Hide Formula Playground' : 'Formula Playground';
+    }
+
+    get isSimulateGridDisabled() {
+        return this.isSimulatingGrid || this.isSavingGridEdits || !this.hasDirtyGridEdits;
+    }
+
     handleToggleQueryAll() {
         this.includeDeletedRecords = !this.includeDeletedRecords;
     }
@@ -1169,6 +1214,99 @@ export default class SfSoqlWorkspace extends LightningElement {
 
     handleDiscardGridEdits() {
         this.dirtyGridEdits = {};
+    }
+
+    async handleToggleFormulaPlayground() {
+        this.isFormulaPlaygroundOpen = !this.isFormulaPlaygroundOpen;
+        if (this.isFormulaPlaygroundOpen && this.detectedFromObject && typeof this.getObjectDescribeFn === 'function') {
+            try {
+                const desc = await this.getObjectDescribeFn(this.detectedFromObject);
+                this.soqlObjectFieldsMeta = (desc && desc.fields) || [];
+            } catch {
+                this.soqlObjectFieldsMeta = [];
+            }
+        }
+    }
+
+    handleCloseFormulaPlayground() {
+        this.isFormulaPlaygroundOpen = false;
+    }
+
+    handleToggleCaptureSimLog(event) {
+        this.captureSimulationLog = Boolean(event.target.checked);
+    }
+
+    async handleSimulateGridEdits() {
+        const recordIds = Object.keys(this.dirtyGridEdits);
+        if (!recordIds.length || this.isSimulatingGrid) return;
+
+        const targetObj = this.detectedFromObject || this.dirtyGridEdits[recordIds[0]]?.sobjectType || 'Account';
+
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: targetObj,
+                recordCount: Math.min(200, recordIds.length)
+            });
+            if (!allowed) return;
+        }
+
+        this.gridSimulationDrawerOpen = true;
+        this.isSimulatingGrid = true;
+        this.gridSimulationError = '';
+        this.gridSimulationResult = null;
+        this.gridSimulationLogAnalysis = null;
+        this.gridSimulationCapturedLog = null;
+        this.gridSimulationLogWarning = '';
+
+        try {
+            const fieldTypeMap = new Map();
+            if (typeof this.getObjectDescribeFn === 'function') {
+                const desc = await this.getObjectDescribeFn(targetObj);
+                ((desc && desc.fields) || []).forEach((f) => fieldTypeMap.set(f.name, f.type));
+            }
+            const sliceIds = recordIds.slice(0, 200);
+            const records = sliceIds.map((recId) => {
+                const entry = this.dirtyGridEdits[recId];
+                const rec = { Id: recId };
+                Object.keys(entry.fields || {}).forEach((col) => {
+                    rec[col] = coerceValueForFieldType(entry.fields[col], fieldTypeMap.get(col) || 'string');
+                });
+                return rec;
+            });
+
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            const out = await runSimulatedTransactionWithLog({
+                simulateDmlFn: simInvoker,
+                restRequestFn: this.restRequestFn,
+                userId: USER_ID,
+                captureLog: Boolean(this.captureSimulationLog),
+                requestPayload: {
+                    operation: 'update',
+                    objectApiName: targetObj,
+                    allOrNone: false,
+                    includeParentRollups: records.length <= 25,
+                    records
+                }
+            });
+
+            this.gridSimulationResult = out.simulationResult;
+            this.gridSimulationLogAnalysis = out.logAnalysis;
+            this.gridSimulationCapturedLog = out.capturedLog;
+            this.gridSimulationLogWarning = out.logCaptureWarning || '';
+        } catch (err) {
+            this.gridSimulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isSimulatingGrid = false;
+        }
+    }
+
+    handleCloseGridSimulation() {
+        this.gridSimulationDrawerOpen = false;
+    }
+
+    handleOpenCapturedLog(event) {
+        this.dispatchEvent(new CustomEvent('openlog', { detail: event.detail }));
     }
 
     async handleSaveGridEdits() {

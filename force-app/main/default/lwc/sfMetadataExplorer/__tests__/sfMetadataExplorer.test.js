@@ -282,4 +282,75 @@ describe('c-sf-metadata-explorer', () => {
         expect(el.shadowRoot.querySelector('.sidebar-empty')).not.toBeNull();
         expect(el.shadowRoot.textContent).toContain('No matching objects found.');
     });
+
+    it('supports Formula Playground sub-tab and Test in Playground button on formula fields', async () => {
+        const describeWithFormula = {
+            ...CONTACT_DESCRIBE,
+            fields: [
+                ...CONTACT_DESCRIBE.fields,
+                {
+                    name: 'Full_Name__c',
+                    label: 'Full Name',
+                    type: 'string',
+                    custom: true,
+                    calculated: true,
+                    calculatedFormula: 'LastName & ", " & FirstName'
+                }
+            ]
+        };
+        const evaluateFormulaFn = jest.fn(async () =>
+            JSON.stringify({
+                valid: true,
+                objectApiName: 'Contact',
+                returnType: 'STRING',
+                autoDetected: true,
+                referencedFields: ['FirstName', 'LastName'],
+                referencedFieldMeta: [
+                    { apiName: 'FirstName', label: 'First Name', type: 'string' },
+                    { apiName: 'LastName', label: 'Last Name', type: 'string' }
+                ],
+                rows: [
+                    {
+                        recordId: '003000000000001AAA',
+                        displayName: 'Ada Lovelace',
+                        referencedValues: { FirstName: 'Ada', LastName: 'Lovelace' },
+                        value: 'Lovelace, Ada',
+                        formattedValue: 'Lovelace, Ada',
+                        isNull: false,
+                        error: ''
+                    }
+                ],
+                summary: {
+                    evaluatedCount: 1,
+                    nullCount: 0,
+                    errorCount: 0,
+                    durationMs: 11,
+                    cpuTimeMs: 5,
+                    queriesUsed: 1
+                }
+            })
+        );
+
+        const el = createElement('c-sf-metadata-explorer', { is: SfMetadataExplorer });
+        el.bridgeReady = true;
+        el.isActiveTab = true;
+        el.allObjectsList = [{ name: 'Contact', label: 'Contact', keyPrefix: '003' }];
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(describeWithFormula);
+        el.evaluateFormulaFn = evaluateFormulaFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        await el.selectObject('Contact');
+        await flushPromises(8);
+
+        const testBtn = el.shadowRoot.querySelector('button.meta-test-fx-btn');
+        expect(testBtn).not.toBeNull();
+        testBtn.click();
+        await flushPromises(10);
+
+        expect(evaluateFormulaFn).toHaveBeenCalledTimes(1);
+        const pg = el.shadowRoot.querySelector('c-sf-formula-playground');
+        expect(pg).not.toBeNull();
+        expect(pg.shadowRoot.textContent).toContain('Lovelace, Ada');
+    });
 });

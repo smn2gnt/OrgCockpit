@@ -190,6 +190,22 @@
     color: var(--sfdt-purple-text, #6b21a8);
 }
 
+.meta-test-fx-btn {
+    margin-left: 0.45rem;
+    padding: 0.1rem 0.42rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    border-radius: 4px;
+    border: 1px solid var(--sfdt-purple-border, #d8b4fe);
+    background: var(--sfdt-purple-bg, #f3e8ff);
+    color: var(--sfdt-purple-text, #6b21a8);
+    cursor: pointer;
+}
+
+.meta-test-fx-btn:hover {
+    filter: brightness(0.95);
+}
+
 .api-name-cell {
     font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
     color: var(--sfdt-text-api, #0b5cab);

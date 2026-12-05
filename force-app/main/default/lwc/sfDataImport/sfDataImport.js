@@ -1,6 +1,8 @@
 import { LightningElement, api, track } from 'lwc';
 import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
+import USER_ID from '@salesforce/user/Id';
+import simulateDmlApex from '@salesforce/apex/OrgCockpitSimulatorController.simulateDml';
 import {
     copyTextToClipboard,
     downloadTextFile,
@@ -8,6 +10,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
+import { runSimulatedTransactionWithLog } from 'c/sfSimulationService';
 import {
     SKIP_COLUMN_VALUE,
     UNMAPPED_COLUMN_VALUE,
@@ -84,6 +87,7 @@ export default class SfDataImport extends LightningElement {
     @api keyPrefixMap = {};
     @api restRequestFn;
     @api confirmWriteFn;
+    @api simulateDmlFn;
 
     @track importAction = 'insert';
     @track importObjectName = 'Account';
@@ -126,6 +130,17 @@ export default class SfDataImport extends LightningElement {
     @track importResultFilter = 'ALL';
     @track importResultSearch = '';
     @track importRunError = '';
+
+    // Dry-Run Simulator state
+    @track importSimulationSliceIndex = 0;
+    @track captureSimulationLog = true;
+    @track isSimulatingImport = false;
+    @track importSimulationDrawerOpen = false;
+    @track importSimulationResult = null;
+    @track importSimulationLogAnalysis = null;
+    @track importSimulationCapturedLog = null;
+    @track importSimulationLogWarning = '';
+    @track importSimulationError = '';
 
     _importDescribeSeq = 0;
     _importCustomRelInputs = {};
@@ -875,6 +890,41 @@ export default class SfDataImport extends LightningElement {
             this.importValidationErrors.length > 0 ||
             this.importValidCount === 0
         );
+    }
+
+    get isImportSimulateDisabled() {
+        return (
+            this.isSimulatingImport ||
+            this.isRunningImport ||
+            !this.importObjectName ||
+            this.importParsedRows.length === 0 ||
+            this.importValidationErrors.length > 0 ||
+            this.importValidCount === 0
+        );
+    }
+
+    get importSimulationSliceSize() {
+        return Math.min(200, Math.max(1, Number(this.importBatchSize) || 200));
+    }
+
+    get importSimulationSlices() {
+        const validCount = Number(this.importValidCount || 0);
+        const size = this.importSimulationSliceSize;
+        if (validCount <= size) return [];
+        const slices = [];
+        for (let start = 0, idx = 0; start < validCount; start += size, idx++) {
+            const end = Math.min(validCount, start + size);
+            slices.push({
+                value: String(idx),
+                label: `Sim Slice: Rows ${start + 1}–${end}`,
+                selected: idx === Number(this.importSimulationSliceIndex || 0)
+            });
+        }
+        return slices;
+    }
+
+    get hasMultipleSimulationSlices() {
+        return this.importSimulationSlices.length > 1;
     }
 
     get hasImportProgress() {
@@ -1899,6 +1949,102 @@ export default class SfDataImport extends LightningElement {
 
     handleStopImport() {
         this.importStopRequested = true;
+    }
+
+    handleImportSimSliceChange(event) {
+        const idx = Number(event.target.value);
+        this.importSimulationSliceIndex = Number.isFinite(idx) && idx >= 0 ? idx : 0;
+    }
+
+    handleToggleCaptureSimLog(event) {
+        this.captureSimulationLog = Boolean(event.target.checked);
+    }
+
+    async handleSimulateImport() {
+        if (this.isSimulatingImport || this.isRunningImport) return;
+        const prep = this.recomputeImportPayloads();
+        if (!prep || prep.globalErrors.length > 0 || prep.preparedRows.length === 0 || prep.validCount === 0) {
+            this.showToast(
+                'Cannot Simulate Import',
+                prep?.globalErrors?.[0] || 'Fix validation errors before simulating import.',
+                'warning'
+            );
+            return;
+        }
+
+        const validPrepared = prep.preparedRows.filter((r) => !r.validationError);
+        const sliceSize = this.importSimulationSliceSize;
+        const sliceIdx = Math.min(
+            Math.max(0, Number(this.importSimulationSliceIndex || 0)),
+            Math.max(0, Math.ceil(validPrepared.length / sliceSize) - 1)
+        );
+        const sliceRows = validPrepared.slice(sliceIdx * sliceSize, (sliceIdx + 1) * sliceSize);
+
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: this.importObjectName,
+                recordCount: sliceRows.length
+            });
+            if (!allowed) return;
+        }
+
+        this.importSimulationDrawerOpen = true;
+        this.isSimulatingImport = true;
+        this.importSimulationError = '';
+        this.importSimulationResult = null;
+        this.importSimulationLogAnalysis = null;
+        this.importSimulationCapturedLog = null;
+        this.importSimulationLogWarning = '';
+
+        try {
+            const records = sliceRows.map((r) => {
+                if (this.importAction === 'delete') {
+                    return { Id: r.recordId };
+                }
+                const cloned = { ...(r.payload || {}) };
+                delete cloned.attributes;
+                if (this.importAction === 'insert') {
+                    delete cloned.Id;
+                }
+                return cloned;
+            });
+            const rowNumbers = sliceRows.map((r) => r.rowNumber);
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+
+            const out = await runSimulatedTransactionWithLog({
+                simulateDmlFn: simInvoker,
+                restRequestFn: this.restRequestFn,
+                userId: USER_ID,
+                captureLog: Boolean(this.captureSimulationLog),
+                requestPayload: {
+                    operation: this.importAction,
+                    objectApiName: this.importObjectName,
+                    externalIdField: this.importAction === 'upsert' ? this.importExternalIdField : '',
+                    allOrNone: Boolean(this.importAllOrNone),
+                    includeParentRollups: sliceRows.length <= 25,
+                    rowNumbers,
+                    records
+                }
+            });
+
+            this.importSimulationResult = out.simulationResult;
+            this.importSimulationLogAnalysis = out.logAnalysis;
+            this.importSimulationCapturedLog = out.capturedLog;
+            this.importSimulationLogWarning = out.logCaptureWarning || '';
+        } catch (err) {
+            this.importSimulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isSimulatingImport = false;
+        }
+    }
+
+    handleCloseImportSimulation() {
+        this.importSimulationDrawerOpen = false;
+    }
+
+    handleOpenCapturedLog(event) {
+        this.dispatchEvent(new CustomEvent('openlog', { detail: event.detail }));
     }
 
     handleImportResultFilterChange(event) {

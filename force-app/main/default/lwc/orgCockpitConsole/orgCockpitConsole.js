@@ -850,6 +850,30 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     confirmWriteOperation({ operationType, objectName = 'Record', recordCount = 1, recordId = '' } = {}) {
+        if (operationType === 'simulate_dry_run') {
+            if (!this.isProductionOrg) {
+                return Promise.resolve(true);
+            }
+            if (this._safetyModalResolver) {
+                this._safetyModalResolver(false);
+                this._safetyModalResolver = null;
+            }
+            const orgLabel = this.orgInfo.orgName || this.orgInfo.orgId || 'this org';
+            this.safetyModal = {
+                isOpen: true,
+                isProduction: true,
+                isDestructive: false,
+                title: 'Confirm Production Dry-Run Simulation',
+                message: `Run a Savepoint + Rollback dry-run on ${recordCount} ${objectName} record(s) in PRODUCTION (${orgLabel})? Database mutations are rolled back (0 DB writes), but non-transactional side effects such as Publish-Immediately Platform Events, external callouts, or Auto-Number increments cannot be rolled back.`,
+                confirmLabel: 'Run Dry-Run Simulation',
+                requiredKeyword: '',
+                typedKeyword: ''
+            };
+            return new Promise((resolve) => {
+                this._safetyModalResolver = resolve;
+            });
+        }
+
         if (this.isSafeMode) {
             this.showToast(
                 'Safe Mode Active',
@@ -2428,6 +2452,26 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         const targetId = event.detail && event.detail.recordId;
         if (!targetId || !isValidSalesforceId(targetId)) return;
         this.openRecordInInspector(targetId, true);
+    }
+
+    handleOpenCapturedLogEvent(event) {
+        const detail = event.detail || {};
+        const rawBody = detail.rawBody || '';
+        if (!rawBody) return;
+        this.logsError = '';
+        this.selectedLogId = detail.logId || '';
+        this.localLogMetadata = {
+            id: detail.logId || 'sim_captured',
+            fileName: `${detail.logId || 'dry_run_simulation'}.log`,
+            title: detail.title || 'Dry-Run Simulation Log',
+            userName: this.orgInfo.username || 'Current User',
+            status: detail.status || 'Success',
+            sizeKb: (rawBody.length / 1024).toFixed(1),
+            formattedTime: new Date().toLocaleTimeString(),
+            sourceLabel: detail.operation || 'Dry-Run Simulation'
+        };
+        this.rawLogBody = rawBody;
+        this.switchToTab('logs');
     }
 
     async handleRecordsModified(event) {

@@ -109,6 +109,9 @@ export default class SfMetadataExplorer extends LightningElement {
     _syncObjectSearchInput = false;
     _syncMetaFieldFilterInput = false;
 
+    @api evaluateFormulaFn;
+    playgroundInitialFormula = '';
+
     disconnectedCallback() {
         if (this._objectSearchTimer) {
             clearTimeout(this._objectSearchTimer);
@@ -444,6 +447,9 @@ export default class SfMetadataExplorer extends LightningElement {
     get isMetaSubRecordTypes() {
         return this.metaSubTab === 'recordTypes';
     }
+    get isMetaSubFormula() {
+        return this.metaSubTab === 'formula';
+    }
 
     get metaSubFieldsClass() {
         return `filter-chip ${this.isMetaSubFields ? 'active' : ''}`;
@@ -453,6 +459,9 @@ export default class SfMetadataExplorer extends LightningElement {
     }
     get metaSubRecordTypesClass() {
         return `filter-chip ${this.isMetaSubRecordTypes ? 'active' : ''}`;
+    }
+    get metaSubFormulaClass() {
+        return `filter-chip ${this.isMetaSubFormula ? 'active' : ''}`;
     }
 
     handleMetaSubTabChange(event) {
@@ -605,6 +614,24 @@ export default class SfMetadataExplorer extends LightningElement {
                 })
             );
         }
+    }
+
+    async handleTestFormulaInPlayground(event) {
+        const formula = event.currentTarget.dataset.formula || '';
+        if (!formula) return;
+        this.playgroundInitialFormula = formula;
+        this.metaSubTab = 'formula';
+        await Promise.resolve();
+        const pg = this.template.querySelector('c-sf-formula-playground');
+        if (pg && typeof pg.loadFormula === 'function') {
+            pg.loadFormula(formula, { autoEvaluate: true });
+        }
+    }
+
+    handleInspectRecordFromFormula(event) {
+        const recordId = event.detail && event.detail.recordId;
+        if (!recordId) return;
+        this.dispatchEvent(new CustomEvent('inspectrecord', { detail: { recordId } }));
     }
 
     showToast(title, message, variant = 'info') {

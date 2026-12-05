@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <Package xmlns="http://soap.sforce.com/2006/04/metadata">
     <types>
+        <members>OrgCockpitFormulaController</members>
+        <members>OrgCockpitFormulaControllerTest</members>
+        <members>OrgCockpitSimulatorController</members>
+        <members>OrgCockpitSimulatorControllerTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
         <members>OrgCockpitBridge</members>
         <name>ApexPage</name>
     </types>
@@ -25,6 +32,9 @@
         <members>sfDataImport</members>
         <members>orgCockpitConsole</members>
         <members>orgCockpitService</members>
+        <members>sfFormulaPlayground</members>
+        <members>sfSimulationDrawer</members>
+        <members>sfSimulationService</members>
         <members>sfLogVisualiser</members>
         <members>sfMetadataExplorer</members>
         <members>sfRecordInspector</members>

@@ -470,3 +470,12 @@
     padding: 2.5rem 1rem;
     color: var(--sfdt-text-muted, #64748b);
 }
+
+.sim-log-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+}

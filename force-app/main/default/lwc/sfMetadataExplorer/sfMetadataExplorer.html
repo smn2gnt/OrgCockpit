@@ -127,6 +127,14 @@
                             >
                                 Record Types ({objectMetadata.recordTypes.length})
                             </button>
+                            <button
+                                type="button"
+                                class={metaSubFormulaClass}
+                                data-sub="formula"
+                                onclick={handleMetaSubTabChange}
+                            >
+                                Formula Playground
+                            </button>
                         </div>
                         <template lwc:if={isMetaSubFields}>
                             <input
@@ -171,6 +179,15 @@
                                                 <template lwc:if={mf.calculatedFormula}>
                                                     <div class="mono formula-code-text">
                                                         <strong>Formula:</strong> {mf.calculatedFormula}
+                                                        <button
+                                                            type="button"
+                                                            class="meta-test-fx-btn"
+                                                            data-formula={mf.calculatedFormula}
+                                                            onclick={handleTestFormulaInPlayground}
+                                                            title="Test &amp; edit this formula live in Formula Playground"
+                                                        >
+                                                            Test in Playground
+                                                        </button>
                                                     </div>
                                                 </template>
                                                 <template lwc:if={mf.picklistSummary}>
@@ -240,6 +257,17 @@
                                 </tbody>
                             </table>
                         </div>
+                    </template>
+
+                    <template lwc:if={isMetaSubFormula}>
+                        <c-sf-formula-playground
+                            object-api-name={objectMetadata.name}
+                            object-label={objectMetadata.label}
+                            fields-metadata={objectMetadata.fields}
+                            initial-formula={playgroundInitialFormula}
+                            evaluate-formula-fn={evaluateFormulaFn}
+                            oninspectrecord={handleInspectRecordFromFormula}
+                        ></c-sf-formula-playground>
                     </template>
                 </template>
             </div>

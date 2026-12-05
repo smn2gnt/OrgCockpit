@@ -202,6 +202,14 @@
                         <button class={chipColumnFiltersClass} onclick={handleToggleColumnFilters}>
                             Column Filters
                         </button>
+                        <template lwc:if={canOpenFormulaPlayground}>
+                            <lightning-button
+                                label={formulaPlaygroundBtnLabel}
+                                icon-name="utility:formula"
+                                data-action="toggle-soql-formula-playground"
+                                onclick={handleToggleFormulaPlayground}
+                            ></lightning-button>
+                        </template>
                         <lightning-button-group>
                             <lightning-button
                                 label="Copy Excel"
@@ -345,6 +353,38 @@
                 <lightning-spinner alternative-text="Running query..." size="medium"></lightning-spinner>
                 <p class="slds-m-top_small">Executing SOQL/SOSL ({queryRows.length} records loaded so far)...</p>
             </div>
+        </template>
+
+        <template lwc:if={isFormulaPlaygroundOpen}>
+            <c-sf-formula-playground
+                object-api-name={detectedFromObject}
+                fields-metadata={soqlObjectFieldsMeta}
+                soql-record-ids={soqlBatchRecordIds}
+                show-close-button="true"
+                evaluate-formula-fn={evaluateFormulaFn}
+                oninspectrecord={handleInspectRelatedId}
+                onclose={handleCloseFormulaPlayground}
+            ></c-sf-formula-playground>
+        </template>
+
+        <template lwc:if={gridSimulationDrawerOpen}>
+            <c-sf-simulation-drawer
+                mode="batch"
+                title="Grid Edits Dry-Run Simulation"
+                simulation-result={gridSimulationResult}
+                log-analysis={gridSimulationLogAnalysis}
+                captured-log={gridSimulationCapturedLog}
+                log-capture-warning={gridSimulationLogWarning}
+                is-loading={isSimulatingGrid}
+                error-message={gridSimulationError}
+                show-proceed-button="true"
+                proceed-label="Save Grid Changes"
+                proceed-disabled={isSaveGridDisabled}
+                onproceed={handleSaveGridEdits}
+                oninspectrecord={handleInspectRelatedId}
+                onopenlog={handleOpenCapturedLog}
+                onclose={handleCloseGridSimulation}
+            ></c-sf-simulation-drawer>
         </template>
 
         <!-- Query Results Data Grid -->
@@ -501,6 +541,21 @@
                             PATCH.
                         </div>
                         <div class="toolbar-group">
+                            <label class="sim-log-toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={captureSimulationLog}
+                                    onchange={handleToggleCaptureSimLog}
+                                />
+                                <span>Capture Log</span>
+                            </label>
+                            <lightning-button
+                                label="Simulate Grid Edits (Dry Run)"
+                                icon-name="utility:preview"
+                                data-action="simulate-grid-edits"
+                                onclick={handleSimulateGridEdits}
+                                disabled={isSimulateGridDisabled}
+                            ></lightning-button>
                             <lightning-button
                                 label="Discard Grid Edits"
                                 onclick={handleDiscardGridEdits}

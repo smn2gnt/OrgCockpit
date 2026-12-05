@@ -2251,4 +2251,51 @@ describe('c-org-cockpit-console (authorized)', () => {
             healthTool.loader = originalLoader;
         }
     });
+
+    it('handles simulate_dry_run confirmation modal in Production and opens captured log in Debug Logs tab', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+        setupMockBridge(element, null, {
+            isSandbox: false,
+            organizationType: 'Enterprise Edition',
+            instanceName: 'NA99'
+        });
+        await flushPromises(10);
+
+        const recordCmp = element.shadowRoot.querySelector('[data-tool-component="record"]');
+
+        // Production org shows non-transactional side-effect confirmation modal for simulate_dry_run
+        const confirmPromise = recordCmp.confirmWriteFn({
+            operationType: 'simulate_dry_run',
+            objectName: 'Account',
+            recordCount: 1,
+            recordId: '0015g00000ABCDEAA5'
+        });
+        await flushPromises();
+        const modal = element.shadowRoot.querySelector('.safety-modal-dialog');
+        expect(modal).not.toBeNull();
+        expect(modal.textContent).toContain('Confirm Production Dry-Run Simulation');
+        expect(modal.textContent).toContain('Publish-Immediately');
+        modal.querySelector('.safety-confirm-btn').click();
+        await expect(confirmPromise).resolves.toBe(true);
+
+        // Open captured log event switches to logs tab with rawLogBody loaded
+        recordCmp.dispatchEvent(
+            new CustomEvent('openlog', {
+                detail: {
+                    logId: '07L000000000001AAA',
+                    rawBody:
+                        '66.0 APEX_CODE,FINEST\n10:00:00.001 (1000000)|EXECUTION_STARTED\n10:00:00.002 (2000000)|EXECUTION_FINISHED',
+                    title: 'Dry-Run UPDATE • Account'
+                }
+            })
+        );
+        await flushPromises(10);
+        const logsCmp = element.shadowRoot.querySelector('[data-tool-component="logs"]');
+        expect(logsCmp).not.toBeNull();
+        expect(logsCmp.rawLogBody).toContain('EXECUTION_STARTED');
+    });
 });

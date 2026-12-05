@@ -330,3 +330,18 @@
 .dev-table tr.diff-row-only-b td {
     background: var(--sfdt-purple-soft-bg, #faf5ff);
 }
+
+.sim-log-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.formula-test-btn {
+    color: var(--sfdt-purple-text, #6b21a8);
+    border-color: var(--sfdt-purple-border, #d8b4fe);
+    font-weight: 700;
+}

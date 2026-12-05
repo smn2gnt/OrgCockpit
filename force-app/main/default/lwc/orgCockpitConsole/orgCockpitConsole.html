@@ -686,6 +686,7 @@
                                     onrecordsmodified={handleRecordsModified}
                                     onopensubtab={handleOpenConsoleSubtab}
                                     onopenquery={handleOpenQueryEvent}
+                                    onopenlog={handleOpenCapturedLogEvent}
                                 ></lwc:component>
                             </template>
                             <template lwc:elseif={recordLoadError}>
@@ -738,6 +739,7 @@
                                     onopensubtab={handleOpenConsoleSubtab}
                                     onsendtoimport={handleSendToImportEvent}
                                     onqueriesupdated={handleQueriesUpdated}
+                                    onopenlog={handleOpenCapturedLogEvent}
                                 ></lwc:component>
                             </template>
                             <template lwc:elseif={soqlLoadError}>
@@ -788,6 +790,7 @@
                                     confirm-write-fn={boundConfirmWrite}
                                     oninspectrecord={handleInspectRecordEvent}
                                     onrecordsmodified={handleRecordsModified}
+                                    onopenlog={handleOpenCapturedLogEvent}
                                 ></lwc:component>
                             </template>
                             <template lwc:elseif={importLoadError}>
@@ -833,6 +836,7 @@
                                     onopenquery={handleOpenQueryEvent}
                                     onopenimport={handleOpenImportFromMetadataEvent}
                                     onopenevents={handleOpenEventsFromMetadataEvent}
+                                    oninspectrecord={handleInspectRecordEvent}
                                 ></lwc:component>
                             </template>
                             <template lwc:elseif={metadataLoadError}>

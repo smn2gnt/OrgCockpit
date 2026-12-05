@@ -503,6 +503,29 @@
                         disabled={isImportRunDisabled}
                     >
                     </lightning-button>
+                    <lightning-button
+                        label="Simulate (Dry Run)"
+                        icon-name="utility:preview"
+                        data-action="simulate-import"
+                        onclick={handleSimulateImport}
+                        disabled={isImportSimulateDisabled}
+                    >
+                    </lightning-button>
+                    <label class="sim-log-toggle">
+                        <input type="checkbox" checked={captureSimulationLog} onchange={handleToggleCaptureSimLog} />
+                        <span>Capture Log</span>
+                    </label>
+                    <template lwc:if={hasMultipleSimulationSlices}>
+                        <select
+                            class="inline-input sim-slice-select"
+                            aria-label="Simulation Batch Slice"
+                            onchange={handleImportSimSliceChange}
+                        >
+                            <template for:each={importSimulationSlices} for:item="sl">
+                                <option key={sl.value} value={sl.value} selected={sl.selected}>{sl.label}</option>
+                            </template>
+                        </select>
+                    </template>
                     <template lwc:if={showImportEmptyHint}>
                         <span class="import-empty-hint">
                             <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
@@ -546,6 +569,27 @@
 
         <template lwc:if={importRunError}>
             <div class="error-banner">{importRunError}</div>
+        </template>
+
+        <!-- 4b. Dry-Run Simulation Results Drawer -->
+        <template lwc:if={importSimulationDrawerOpen}>
+            <c-sf-simulation-drawer
+                mode="batch"
+                title="Data Import Batch Dry-Run Simulation"
+                simulation-result={importSimulationResult}
+                log-analysis={importSimulationLogAnalysis}
+                captured-log={importSimulationCapturedLog}
+                log-capture-warning={importSimulationLogWarning}
+                is-loading={isSimulatingImport}
+                error-message={importSimulationError}
+                show-proceed-button="true"
+                proceed-label="Proceed with Real Import"
+                proceed-disabled={isImportRunDisabled}
+                onproceed={handleExecuteImport}
+                oninspectrecord={handleInspectRelatedId}
+                onopenlog={handleOpenCapturedLog}
+                onclose={handleCloseImportSimulation}
+            ></c-sf-simulation-drawer>
         </template>
 
         <!-- 5. Results Table Card -->

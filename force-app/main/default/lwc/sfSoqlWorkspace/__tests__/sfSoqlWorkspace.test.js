@@ -315,4 +315,111 @@ describe('c-sf-soql-workspace', () => {
         await flushPromises();
         expect(editor.value).toBe('SELECT Id FROM Opportunity');
     });
+
+    it('opens Formula Playground with SOQL result IDs and simulates dirty grid edits', async () => {
+        const restRequestFn = jest.fn(async () => ({
+            durationMs: 15,
+            body: {
+                totalSize: 1,
+                records: [{ attributes: { type: 'Account' }, Id: '0015g00000ABCDEAA5', Name: 'Acme Corp' }]
+            }
+        }));
+        const evaluateFormulaFn = jest.fn(async () =>
+            JSON.stringify({
+                valid: true,
+                objectApiName: 'Account',
+                returnType: 'STRING',
+                autoDetected: true,
+                referencedFields: ['Name'],
+                referencedFieldMeta: [{ apiName: 'Name', label: 'Account Name', type: 'string' }],
+                rows: [
+                    {
+                        recordId: '0015g00000ABCDEAA5',
+                        displayName: 'Acme Corp',
+                        referencedValues: { Name: 'Acme Corp' },
+                        value: 'ACME CORP',
+                        formattedValue: 'ACME CORP',
+                        isNull: false,
+                        error: ''
+                    }
+                ],
+                summary: { evaluatedCount: 1, nullCount: 0, errorCount: 0, durationMs: 8, cpuTimeMs: 4, queriesUsed: 1 }
+            })
+        );
+        const simulateDmlFn = jest.fn(async () =>
+            JSON.stringify({
+                rolledBack: true,
+                operation: 'update',
+                objectApiName: 'Account',
+                durationMs: 14,
+                summary: {
+                    total: 1,
+                    succeeded: 1,
+                    failed: 0,
+                    changedRecordCount: 1,
+                    totalFieldChanges: 1,
+                    automationChanges: 0,
+                    formulaChanges: 0
+                },
+                limits: {
+                    queries: { used: 0, max: 100, pct: 0 },
+                    queryRows: { used: 0, max: 50000, pct: 0 },
+                    dmlStatements: { used: 1, max: 150, pct: 0.7 },
+                    dmlRows: { used: 1, max: 10000, pct: 0 },
+                    cpuTimeMs: { used: 8, max: 10000, pct: 0.1 },
+                    heapSizeBytes: { used: 512, max: 6291456, pct: 0 }
+                },
+                sideEffectWarnings: [{ severity: 'advisory', message: 'Rolled back via Savepoint.' }],
+                rows: [{ rowNumber: 1, recordId: '0015g00000ABCDEAA5', success: true, action: 'Updated', diffs: [] }]
+            })
+        );
+
+        const el = createElement('c-sf-soql-workspace', { is: SfSoqlWorkspace });
+        el.bridgeReady = true;
+        el.allObjectsList = [{ name: 'Account', label: 'Account', keyPrefix: '001' }];
+        el.restRequestFn = restRequestFn;
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue({
+            name: 'Account',
+            fields: [
+                { name: 'Id', label: 'Id', type: 'id', updateable: false },
+                { name: 'Name', label: 'Name', type: 'string', updateable: true }
+            ]
+        });
+        el.evaluateFormulaFn = evaluateFormulaFn;
+        el.simulateDmlFn = simulateDmlFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        el.openQuery('SELECT Id, Name FROM Account LIMIT 5', { autoExecute: true });
+        await flushPromises(10);
+
+        const fpToggle = el.shadowRoot.querySelector('lightning-button[data-action="toggle-soql-formula-playground"]');
+        expect(fpToggle).not.toBeNull();
+        fpToggle.click();
+        await flushPromises(8);
+
+        const pg = el.shadowRoot.querySelector('c-sf-formula-playground');
+        expect(pg).not.toBeNull();
+        expect(pg.soqlRecordIds).toEqual(['0015g00000ABCDEAA5']);
+
+        // Toggle grid inline edit, modify Name cell, and simulate grid edits
+        const gridEditChip = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+            b.textContent.includes('Grid Inline Edit')
+        );
+        gridEditChip.click();
+        await flushPromises();
+
+        const cellInput = el.shadowRoot.querySelector('input[data-col="Name"]');
+        cellInput.value = 'Acme Edited';
+        cellInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const simGridBtn = el.shadowRoot.querySelector('lightning-button[data-action="simulate-grid-edits"]');
+        expect(simGridBtn).not.toBeNull();
+        simGridBtn.click();
+        await flushPromises(10);
+
+        expect(simulateDmlFn).toHaveBeenCalledTimes(1);
+        expect(el.shadowRoot.querySelector('c-sf-simulation-drawer')).not.toBeNull();
+    });
 });

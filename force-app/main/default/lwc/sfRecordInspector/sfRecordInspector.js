@@ -3,6 +3,8 @@ import { NavigationMixin } from 'lightning/navigation';
 import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import { getRecord, updateRecord } from 'lightning/uiRecordApi';
+import USER_ID from '@salesforce/user/Id';
+import simulateDmlApex from '@salesforce/apex/OrgCockpitSimulatorController.simulateDml';
 import {
     buildCsvString,
     coerceValueForFieldType,
@@ -13,6 +15,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
+import { runSimulatedTransactionWithLog } from 'c/sfSimulationService';
 import { computeRecordFieldDiff, selectDefaultDiffPair } from './recordDiffHelper';
 
 function escapeSoqlLike(value) {
@@ -42,6 +45,8 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     @api resolveObjectNameFn;
     @api confirmWriteFn;
     @api getConsoleTabsFn;
+    @api simulateDmlFn;
+    @api evaluateFormulaFn;
 
     @track inspectRecordIdInput = '';
     @track inspectedRecordId = '';
@@ -78,6 +83,19 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     @track diffCustomOnly = false;
     @track diffHideBothNull = true;
     @track diffSearchTerm = '';
+
+    // Dry-Run Simulator & Dynamic Formula Playground state
+    @track isSimulatingRecord = false;
+    @track simulationDrawerOpen = false;
+    @track simulationResult = null;
+    @track simulationLogAnalysis = null;
+    @track simulationCapturedLog = null;
+    @track simulationLogWarning = '';
+    @track simulationError = '';
+    @track captureSimulationLog = true;
+
+    @track isFormulaPlaygroundOpen = false;
+    @track activePlaygroundFormula = '';
 
     wiredUiRecordData = null;
     _recordInspectionSeq = 0;
@@ -449,6 +467,132 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
 
     get showSafeModeEditWarning() {
         return this.readOnlyMode && (this.inlineEditMode || this.hasDirtyRecordEdits);
+    }
+
+    get isSimulateRecordDisabled() {
+        return this.isSimulatingRecord || this.isSavingRecordEdits || !this.hasDirtyRecordEdits;
+    }
+
+    get describeFieldsForPlayground() {
+        return (this.allRecordFields || []).map((f) => ({
+            apiName: f.apiName,
+            label: f.label,
+            typeLabel: f.typeLabel
+        }));
+    }
+
+    get coercedDirtyFieldValues() {
+        const out = {};
+        const fieldMap = new Map(this.allRecordFields.map((f) => [f.apiName, f]));
+        Object.entries(this.dirtyFieldValues || {}).forEach(([apiName, rawDraft]) => {
+            const meta = fieldMap.get(apiName);
+            out[apiName] = coerceValueForFieldType(rawDraft, meta ? meta.type : 'string');
+        });
+        return out;
+    }
+
+    get formulaPlaygroundBtnLabel() {
+        return this.isFormulaPlaygroundOpen ? 'Hide Formula Playground' : 'Formula Playground';
+    }
+
+    handleToggleCaptureSimLog(event) {
+        this.captureSimulationLog = Boolean(event.target.checked);
+    }
+
+    async handleSimulateInlineEdits() {
+        const { inspectedRecordId, inspectedObjectName } = this;
+        if (
+            !this.hasDirtyRecordEdits ||
+            !inspectedRecordId ||
+            !inspectedObjectName ||
+            this.isInspectingRecord ||
+            this.isSimulatingRecord ||
+            !this.allRecordFields.length
+        ) {
+            return;
+        }
+
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: inspectedObjectName,
+                recordCount: 1,
+                recordId: inspectedRecordId
+            });
+            if (!allowed) return;
+        }
+
+        this.simulationDrawerOpen = true;
+        this.isSimulatingRecord = true;
+        this.simulationError = '';
+        this.simulationResult = null;
+        this.simulationLogAnalysis = null;
+        this.simulationCapturedLog = null;
+        this.simulationLogWarning = '';
+
+        try {
+            const payload = this.coercedDirtyFieldValues;
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            const out = await runSimulatedTransactionWithLog({
+                simulateDmlFn: simInvoker,
+                restRequestFn: this.restRequestFn,
+                userId: USER_ID,
+                captureLog: Boolean(this.captureSimulationLog),
+                requestPayload: {
+                    operation: 'update',
+                    objectApiName: inspectedObjectName,
+                    allOrNone: false,
+                    includeParentRollups: true,
+                    records: [{ Id: inspectedRecordId, ...payload }]
+                }
+            });
+            this.simulationResult = out.simulationResult;
+            this.simulationLogAnalysis = out.logAnalysis;
+            this.simulationCapturedLog = out.capturedLog;
+            this.simulationLogWarning = out.logCaptureWarning || '';
+        } catch (err) {
+            this.simulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isSimulatingRecord = false;
+        }
+    }
+
+    handleCloseSimulation() {
+        this.simulationDrawerOpen = false;
+    }
+
+    handleOpenCapturedLog(event) {
+        this.dispatchEvent(new CustomEvent('openlog', { detail: event.detail }));
+    }
+
+    handleToggleFormulaPlayground() {
+        this.isFormulaPlaygroundOpen = !this.isFormulaPlaygroundOpen;
+    }
+
+    handleCloseFormulaPlayground() {
+        this.isFormulaPlaygroundOpen = false;
+    }
+
+    async handleTestFormulaField(event) {
+        event.stopPropagation();
+        const formula = event.currentTarget.dataset.formula || '';
+        if (!formula) return;
+        this.activePlaygroundFormula = formula;
+        this.isFormulaPlaygroundOpen = true;
+        await Promise.resolve();
+        const pg = this.template.querySelector('c-sf-formula-playground');
+        if (pg && typeof pg.loadFormula === 'function') {
+            pg.loadFormula(formula, { autoEvaluate: true });
+        }
+    }
+
+    handleInspectFromPlayground(event) {
+        const recId = event.detail && event.detail.recordId;
+        if (!recId || !isValidSalesforceId(recId)) return;
+        const id18 = to18CharId(recId);
+        this.inspectRecordIdInput = id18;
+        this.dispatchEvent(new CustomEvent('recordselected', { detail: { recordId: id18 } }));
+        this.inspectRecord(id18);
     }
 
     handleDiscardInlineEdits() {

@@ -338,6 +338,13 @@
                     </div>
                     <div class="toolbar-group">
                         <lightning-button
+                            label={formulaPlaygroundBtnLabel}
+                            icon-name="utility:formula"
+                            data-action="toggle-formula-playground"
+                            onclick={handleToggleFormulaPlayground}
+                        >
+                        </lightning-button>
+                        <lightning-button
                             label="Query This Record in Data Export"
                             icon-name="utility:database"
                             onclick={handleJumpToSoqlForInspected}
@@ -381,6 +388,40 @@
                     </div>
                 </div>
             </div>
+
+            <template lwc:if={isFormulaPlaygroundOpen}>
+                <c-sf-formula-playground
+                    object-api-name={inspectedObjectName}
+                    object-label={inspectedObjectLabel}
+                    record-id={inspectedRecordId}
+                    fields-metadata={describeFieldsForPlayground}
+                    draft-field-overrides={coercedDirtyFieldValues}
+                    initial-formula={activePlaygroundFormula}
+                    show-close-button="true"
+                    evaluate-formula-fn={evaluateFormulaFn}
+                    oninspectrecord={handleInspectFromPlayground}
+                    onclose={handleCloseFormulaPlayground}
+                ></c-sf-formula-playground>
+            </template>
+
+            <template lwc:if={simulationDrawerOpen}>
+                <c-sf-simulation-drawer
+                    mode="single"
+                    title="Record Edit Dry-Run Simulation"
+                    simulation-result={simulationResult}
+                    log-analysis={simulationLogAnalysis}
+                    captured-log={simulationCapturedLog}
+                    log-capture-warning={simulationLogWarning}
+                    is-loading={isSimulatingRecord}
+                    error-message={simulationError}
+                    show-proceed-button="true"
+                    proceed-label="Apply &amp; Save Changes"
+                    proceed-disabled={isSaveRecordDisabled}
+                    onproceed={handleSaveInlineEdits}
+                    onopenlog={handleOpenCapturedLog}
+                    onclose={handleCloseSimulation}
+                ></c-sf-simulation-drawer>
+            </template>
 
             <div class="panel-card" style="padding: 0">
                 <div class="table-scroll-container">
@@ -504,6 +545,17 @@
                                             >
                                                 Val
                                             </button>
+                                            <template lwc:if={fld.formula}>
+                                                <button
+                                                    type="button"
+                                                    class="icon-btn formula-test-btn"
+                                                    data-formula={fld.formula}
+                                                    onclick={handleTestFormulaField}
+                                                    title="Test &amp; edit this formula live in Formula Playground"
+                                                >
+                                                    fx
+                                                </button>
+                                            </template>
                                         </div>
                                     </td>
                                 </tr>
@@ -519,6 +571,21 @@
                             API.
                         </div>
                         <div class="toolbar-group">
+                            <label class="sim-log-toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={captureSimulationLog}
+                                    onchange={handleToggleCaptureSimLog}
+                                />
+                                <span>Capture Debug Log</span>
+                            </label>
+                            <lightning-button
+                                label="Simulate (Dry Run)"
+                                icon-name="utility:preview"
+                                data-action="simulate-record-edits"
+                                onclick={handleSimulateInlineEdits}
+                                disabled={isSimulateRecordDisabled}
+                            ></lightning-button>
                             <lightning-button
                                 label="Discard Changes"
                                 onclick={handleDiscardInlineEdits}
