@@ -1,0 +1,361 @@
+<template>
+    <div class="panel-card fp-card">
+        <div class="toolbar-row slds-m-bottom_small">
+            <div class="toolbar-group">
+                <span class="type-badge formula">FORMULA PLAYGROUND (Formula.builder())</span>
+                <strong>{objectApiName}</strong>
+                <template lwc:if={objectLabel}>
+                    <span class="slds-text-color_weak">({objectLabel})</span>
+                </template>
+            </div>
+            <div class="toolbar-group">
+                <span class={charCountClass}>{charCountLabel}</span>
+                <template lwc:if={showCloseButton}>
+                    <lightning-button
+                        label="Close"
+                        icon-name="utility:close"
+                        data-action="close-playground"
+                        onclick={handleClose}
+                    ></lightning-button>
+                </template>
+            </div>
+        </div>
+
+        <!-- Target Scope & Options -->
+        <div class="toolbar-row slds-m-bottom_small">
+            <div class="toolbar-group">
+                <template lwc:if={hasCurrentRecordContext}>
+                    <button
+                        type="button"
+                        class={chipTargetRecordClass}
+                        data-mode="record"
+                        onclick={handleTargetModeChange}
+                    >
+                        Current Record
+                    </button>
+                </template>
+                <template lwc:if={hasSoqlBatchContext}>
+                    <button
+                        type="button"
+                        class={chipTargetRecordIdsClass}
+                        data-mode="recordIds"
+                        onclick={handleTargetModeChange}
+                    >
+                        {soqlBatchModeLabel}
+                    </button>
+                </template>
+                <button type="button" class={chipTargetSoqlClass} data-mode="soql" onclick={handleTargetModeChange}>
+                    Batch SOQL Query
+                </button>
+                <button
+                    type="button"
+                    class={chipTargetManualRecordClass}
+                    data-mode="manualRecord"
+                    onclick={handleTargetModeChange}
+                >
+                    Single Record ID
+                </button>
+            </div>
+
+            <div class="toolbar-group">
+                <select
+                    class="inline-input fp-return-select"
+                    aria-label="Formula Return Type"
+                    onchange={handleReturnTypeChange}
+                    disabled={parseAsTemplate}
+                >
+                    <template for:each={returnTypeOptions} for:item="opt">
+                        <option key={opt.value} value={opt.value} selected={opt.selected}>{opt.label}</option>
+                    </template>
+                </select>
+                <label class="fp-check-label">
+                    <input type="checkbox" checked={treatNumericNullAsZero} onchange={handleToggleNullAsZero} />
+                    <span>Nulls as Zero</span>
+                </label>
+                <label class="fp-check-label">
+                    <input type="checkbox" checked={parseAsTemplate} onchange={handleToggleTemplateMode} />
+                    <span>{templateModeLabel}</span>
+                </label>
+                <template lwc:if={hasDraftOverrides}>
+                    <label class="fp-check-label fp-draft-toggle">
+                        <input
+                            type="checkbox"
+                            checked={applyDraftOverrides}
+                            onchange={handleToggleApplyDraftOverrides}
+                        />
+                        <span>{draftOverridesToggleLabel}</span>
+                    </label>
+                </template>
+            </div>
+        </div>
+
+        <template lwc:if={isTargetManualRecordMode}>
+            <div class="toolbar-group slds-m-bottom_small">
+                <input
+                    type="text"
+                    class="inline-input"
+                    style="width: 280px"
+                    placeholder="Enter 15 or 18-char Record ID..."
+                    value={manualRecordIdInput}
+                    oninput={handleManualRecordIdChange}
+                />
+            </div>
+        </template>
+
+        <template lwc:if={isTargetSoqlMode}>
+            <div class="toolbar-group slds-m-bottom_small">
+                <input
+                    type="text"
+                    class="inline-input"
+                    style="flex: 1; min-width: 220px"
+                    placeholder="Optional WHERE filter (e.g. Industry = 'Technology' AND AnnualRevenue > 0)"
+                    value={whereClauseInput}
+                    oninput={handleWhereClauseChange}
+                />
+                <span class="slds-text-color_weak" style="font-size: 0.75rem">LIMIT</span>
+                <input
+                    type="number"
+                    class="inline-input"
+                    style="width: 78px"
+                    min="1"
+                    max="200"
+                    value={limitCountInput}
+                    oninput={handleLimitCountChange}
+                />
+            </div>
+        </template>
+
+        <!-- Formula Editor -->
+        <textarea
+            class="formula-editor-textarea"
+            rows="4"
+            placeholder='Type any Salesforce formula expression (e.g. IF(AnnualRevenue > 100000, "Enterprise", "SMB") or Name &amp; " - " &amp; TEXT(Industry))... Cmd/Ctrl+Enter to evaluate'
+            oninput={handleFormulaInput}
+            onkeydown={handleFormulaKeyDown}
+        ></textarea>
+
+        <!-- Quick Insert Functions & Fields -->
+        <div class="fp-helpers-box slds-m-top_x-small slds-m-bottom_small">
+            <div class="toolbar-group slds-m-bottom_xx-small">
+                <span class="fp-helper-label">Functions:</span>
+                <template for:each={functionSnippets} for:item="fn">
+                    <button
+                        key={fn.label}
+                        type="button"
+                        class="field-chip"
+                        data-snippet={fn.snippet}
+                        onclick={handleInsertFunction}
+                    >
+                        {fn.label}
+                    </button>
+                </template>
+            </div>
+
+            <template lwc:if={hasPickerFields}>
+                <div class="toolbar-group slds-m-top_xx-small">
+                    <span class="fp-helper-label">Insert Field:</span>
+                    <input
+                        type="search"
+                        class="inline-input"
+                        style="width: 190px; padding: 0.14rem 0.4rem; font-size: 0.72rem"
+                        placeholder="Filter fields..."
+                        value={fieldPickerFilter}
+                        oninput={handleFieldPickerFilterChange}
+                    />
+                </div>
+                <div class="field-chip-cloud slds-m-top_xx-small">
+                    <template for:each={filteredPickerFields} for:item="pf">
+                        <button
+                            key={pf.apiName}
+                            type="button"
+                            class="field-chip"
+                            data-field={pf.apiName}
+                            title={pf.label}
+                            onclick={handleInsertField}
+                        >
+                            {pf.apiName}
+                        </button>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        <div class="toolbar-row slds-m-bottom_small">
+            <div class="toolbar-group">
+                <lightning-button
+                    label="Evaluate Formula"
+                    variant="brand"
+                    icon-name="utility:play"
+                    data-action="evaluate-formula"
+                    onclick={handleEvaluateClick}
+                    disabled={isEvaluateDisabled}
+                ></lightning-button>
+                <lightning-button
+                    label="Validate Syntax"
+                    icon-name="utility:check"
+                    data-action="validate-formula"
+                    onclick={handleValidateOnlyClick}
+                    disabled={isEvaluateDisabled}
+                ></lightning-button>
+                <lightning-button
+                    label="Clear"
+                    icon-name="utility:clear"
+                    onclick={handleClearFormula}
+                ></lightning-button>
+            </div>
+            <template lwc:if={isValidEvalResult}>
+                <div class="toolbar-group">
+                    <button type="button" class="icon-btn" onclick={handleExportCsv}>Export CSV</button>
+                    <button type="button" class="icon-btn" onclick={handleExportJson}>Export JSON</button>
+                </div>
+            </template>
+        </div>
+
+        <template lwc:if={isEvaluating}>
+            <div class="empty-state">
+                <lightning-spinner alternative-text="Evaluating formula..." size="small"></lightning-spinner>
+                <p class="slds-m-top_x-small">Compiling with Formula.builder() and evaluating...</p>
+            </div>
+        </template>
+
+        <template lwc:if={evalError}>
+            <div class="error-banner slds-m-bottom_small">{evalError}</div>
+        </template>
+
+        <template lwc:if={hasEvalResult}>
+            <template lwc:if={hasCompileError}>
+                <div class="error-banner slds-m-bottom_small">
+                    <strong>Formula Compile Error:</strong> {evalResult.compileError}
+                </div>
+            </template>
+
+            <template lwc:if={isValidEvalResult}>
+                <!-- Introspection Metadata Bar -->
+                <div class="fp-meta-bar slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <span class="type-badge good">Valid Formula</span>
+                        <span class="type-badge formula">Return Type: {resolvedReturnTypeLabel}</span>
+                        <span class="type-badge">{evalSummary.durationMs} ms</span>
+                        <span class="type-badge">CPU: {evalSummary.cpuTimeMs} ms</span>
+                        <span class="type-badge">SOQL: {evalSummary.queriesUsed}</span>
+                    </div>
+                    <template lwc:if={hasReferencedFields}>
+                        <div class="toolbar-group slds-m-top_xx-small">
+                            <span class="fp-helper-label">Referenced Fields (getReferencedFields):</span>
+                            <template for:each={referencedFieldMetaList} for:item="rf">
+                                <span key={rf.apiName} class="type-badge" title={rf.label}>
+                                    {rf.apiName} ({rf.type})
+                                </span>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Single Record Result Card -->
+                <template lwc:if={isSingleRecordResultView}>
+                    <div class="fp-single-result-card">
+                        <div class="toolbar-row slds-m-bottom_x-small">
+                            <div>
+                                <span class="fp-helper-label">Live Result for {singleResultRow.displayName}</span>
+                                <span class="mono slds-m-left_x-small">({singleResultRow.recordId})</span>
+                            </div>
+                            <button type="button" class="icon-btn" onclick={handleCopySingleResult}>Copy Result</button>
+                        </div>
+                        <div class={singleResultValueClass}>{singleResultDisplay}</div>
+
+                        <template lwc:if={hasReferencedFields}>
+                            <div class="table-scroll-container slds-m-top_small" style="max-height: 24vh">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Referenced Field</th>
+                                            <th>Label</th>
+                                            <th>Type</th>
+                                            <th>Evaluated Input Value</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={singleResultReferencedBreakdown} for:item="rb">
+                                            <tr key={rb.apiName}>
+                                                <td class="api-name-cell">{rb.apiName}</td>
+                                                <td>{rb.label}</td>
+                                                <td class="mono">{rb.type}</td>
+                                                <td>
+                                                    <span class="mono">{rb.value}</span>
+                                                    <template lwc:if={rb.hasOverride}>
+                                                        <span class="type-badge warn slds-m-left_x-small">
+                                                            Draft Edit Applied
+                                                        </span>
+                                                    </template>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+
+                <!-- Batch Results Table -->
+                <template lwc:elseif={hasBatchResultRows}>
+                    <div class="toolbar-row slds-m-bottom_x-small">
+                        <div class="toolbar-group">
+                            <span class="type-badge">Evaluated: {evalSummary.evaluatedCount}</span>
+                            <span class="type-badge">Null/Blank: {evalSummary.nullCount}</span>
+                            <span class="type-badge error">Errors: {evalSummary.errorCount}</span>
+                        </div>
+                        <input
+                            type="search"
+                            class="inline-input"
+                            style="width: 220px"
+                            placeholder="Filter batch results..."
+                            value={batchResultSearch}
+                            oninput={handleBatchResultSearchChange}
+                        />
+                    </div>
+                    <div class="table-scroll-container" style="max-height: 36vh">
+                        <table class="dev-table">
+                            <thead>
+                                <tr>
+                                    <th>Record ID</th>
+                                    <th>Name</th>
+                                    <template for:each={referencedFieldNames} for:item="rfCol">
+                                        <th key={rfCol}>{rfCol}</th>
+                                    </template>
+                                    <th>Formula Result ({evalResult.returnType})</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredBatchRows} for:item="brow">
+                                    <tr key={brow.recordId}>
+                                        <td>
+                                            <template lwc:if={brow.hasValidId}>
+                                                <button
+                                                    type="button"
+                                                    class="id-link"
+                                                    data-id={brow.recordId}
+                                                    onclick={handleInspectRecord}
+                                                >
+                                                    {brow.recordId}
+                                                </button>
+                                            </template>
+                                            <template lwc:else>
+                                                <span class="mono">{brow.recordId}</span>
+                                            </template>
+                                        </td>
+                                        <td>{brow.displayName}</td>
+                                        <template for:each={brow.refCells} for:item="rc">
+                                            <td key={rc.col} class="mono">{rc.value}</td>
+                                        </template>
+                                        <td class={brow.resultCellClass}>{brow.displayResult}</td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+            </template>
+        </template>
+    </div>
+</template>

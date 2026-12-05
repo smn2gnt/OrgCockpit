@@ -1,0 +1,533 @@
+<template>
+    <div class="panel-card sim-drawer-card">
+        <div class="toolbar-row slds-m-bottom_small">
+            <div class="toolbar-group">
+                <span class="type-badge sim-rolledback-badge">ROLLED BACK &bull; 0 DB MUTATIONS</span>
+                <strong>{title}</strong>
+                <template lwc:if={operationLabel}>
+                    <span class="type-badge">{operationLabel}</span>
+                </template>
+                <template lwc:if={durationLabel}>
+                    <span class="type-badge">{durationLabel}</span>
+                </template>
+            </div>
+            <div class="toolbar-group">
+                <template lwc:if={hasSimulationResult}>
+                    <button type="button" class="icon-btn" data-action="export-sim-csv" onclick={handleExportCsv}>
+                        Export CSV
+                    </button>
+                    <button type="button" class="icon-btn" data-action="export-sim-json" onclick={handleExportJson}>
+                        Export JSON
+                    </button>
+                </template>
+                <template lwc:if={showProceedButton}>
+                    <lightning-button
+                        label={proceedLabel}
+                        variant="brand"
+                        icon-name="utility:save"
+                        data-action="proceed-sim"
+                        onclick={handleProceed}
+                        disabled={proceedDisabled}
+                    ></lightning-button>
+                </template>
+                <lightning-button
+                    label="Close"
+                    icon-name="utility:close"
+                    data-action="close-sim"
+                    onclick={handleClose}
+                ></lightning-button>
+            </div>
+        </div>
+
+        <template lwc:if={isLoading}>
+            <div class="empty-state">
+                <lightning-spinner alternative-text="Running Savepoint dry-run..." size="small"></lightning-spinner>
+                <p class="slds-m-top_x-small">
+                    Executing transaction inside Savepoint, capturing automation &amp; governor limits, and rolling
+                    back...
+                </p>
+            </div>
+        </template>
+
+        <template lwc:if={errorMessage}>
+            <div class="error-banner slds-m-bottom_small">{errorMessage}</div>
+        </template>
+
+        <template lwc:if={hasSimulationResult}>
+            <template for:each={sideEffectWarnings} for:item="warn">
+                <div key={warn.id} class={warn.bannerClass}>{warn.message}</div>
+            </template>
+
+            <template lwc:if={logCaptureWarning}>
+                <div class="info-banner slds-m-bottom_x-small">{logCaptureWarning}</div>
+            </template>
+
+            <template lwc:if={unhandledException}>
+                <div class="error-banner slds-m-bottom_small">
+                    <strong>Unhandled Exception (Rolled Back):</strong> {unhandledException}
+                </div>
+            </template>
+
+            <!-- Summary Counters -->
+            <div class="toolbar-group slds-m-bottom_small">
+                <span class="type-badge">Rows: {summary.total}</span>
+                <span class="type-badge good">Succeeded: {summary.succeeded}</span>
+                <span class="type-badge error">Failed: {summary.failed}</span>
+                <span class="type-badge">Field Changes: {summary.totalFieldChanges}</span>
+                <span class="type-badge custom">Automation Mutations: {summary.automationChanges}</span>
+                <span class="type-badge formula">Formula / Roll-Up Updates: {summary.formulaChanges}</span>
+            </div>
+
+            <!-- Governor Limits Footprint -->
+            <div class="sim-limits-grid slds-m-bottom_small">
+                <template for:each={limitGauges} for:item="g">
+                    <div key={g.key} class="sim-limit-card">
+                        <div class="sim-limit-header">
+                            <span>{g.label}</span>
+                            <span class="mono">{g.usedLabel} ({g.pctLabel})</span>
+                        </div>
+                        <div class="sim-gauge-track">
+                            <div class={g.fillClass} style={g.barStyle}></div>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <template lwc:if={hasExtraTelemetry}>
+                <div class="toolbar-group slds-m-bottom_small">
+                    <span class="slds-text-color_weak" style="font-size: 0.74rem">Additional Footprint:</span>
+                    <template for:each={extraTelemetry} for:item="et">
+                        <span key={et.key} class={et.badgeClass}>{et.label}</span>
+                    </template>
+                </div>
+            </template>
+
+            <!-- Sub-tab Switcher (Diff vs Log Analysis) -->
+            <div class="toolbar-row slds-m-bottom_small">
+                <div class="toolbar-group">
+                    <button type="button" class={subTabDiffClass} data-sub="diff" onclick={handleSubTabChange}>
+                        Before vs. After Diff
+                    </button>
+                    <template lwc:if={hasLogAnalysis}>
+                        <button type="button" class={subTabLogClass} data-sub="log" onclick={handleSubTabChange}>
+                            Execution Log Analysis ({logSummary.triggersCount} Triggers &bull; {logSummary.flowsCount}
+                            Flows &bull; {logSummary.cascadingDmlCount} DML)
+                        </button>
+                    </template>
+                </div>
+                <template lwc:if={hasCapturedLogBody}>
+                    <lightning-button
+                        label="Open Full Log in Log Visualiser &amp; Replay Debugger"
+                        icon-name="utility:bug"
+                        data-action="open-captured-log"
+                        onclick={handleOpenCapturedLog}
+                    ></lightning-button>
+                </template>
+            </div>
+
+            <!-- SUB-TAB 1: BEFORE VS AFTER DIFF -->
+            <template lwc:if={isSubTabDiff}>
+                <div class="toolbar-row slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <template lwc:if={isBatchMode}>
+                            <button
+                                type="button"
+                                class={chipBatchAllClass}
+                                data-status="ALL"
+                                onclick={handleBatchRowFilter}
+                            >
+                                All Rows ({summary.total})
+                            </button>
+                            <button
+                                type="button"
+                                class={chipBatchSucceededClass}
+                                data-status="SUCCEEDED"
+                                onclick={handleBatchRowFilter}
+                            >
+                                Succeeded ({summary.succeeded})
+                            </button>
+                            <button
+                                type="button"
+                                class={chipBatchFailedClass}
+                                data-status="FAILED"
+                                onclick={handleBatchRowFilter}
+                            >
+                                Failed ({summary.failed})
+                            </button>
+                            <button
+                                type="button"
+                                class={chipBatchSideEffectsClass}
+                                data-status="SIDE_EFFECTS"
+                                onclick={handleBatchRowFilter}
+                            >
+                                With Automation / Formula Changes
+                            </button>
+                        </template>
+                        <button
+                            type="button"
+                            class={chipDiffChangedClass}
+                            data-mode="changed"
+                            onclick={handleDiffFilterMode}
+                        >
+                            Changed Only
+                        </button>
+                        <button
+                            type="button"
+                            class={chipDiffAutomationClass}
+                            data-mode="automation"
+                            onclick={handleDiffFilterMode}
+                        >
+                            Automation &amp; Formulas Only
+                        </button>
+                        <button type="button" class={chipDiffAllClass} data-mode="all" onclick={handleDiffFilterMode}>
+                            All Captured Fields
+                        </button>
+                        <button type="button" class={chipDiffCustomClass} onclick={handleToggleDiffCustomOnly}>
+                            Custom Only (__c)
+                        </button>
+                    </div>
+                    <input
+                        type="search"
+                        class="inline-input"
+                        style="width: 240px"
+                        placeholder="Filter fields, values, or attribution..."
+                        value={diffSearchTerm}
+                        oninput={handleDiffSearchInput}
+                    />
+                </div>
+
+                <!-- Single Record Mode -->
+                <template lwc:if={isSingleMode}>
+                    <template lwc:if={hasSingleRowErrors}>
+                        <div class="error-banner slds-m-bottom_small">
+                            <strong>Validation / Trigger Error(s):</strong>
+                            <ul class="sim-error-list">
+                                <template for:each={singleRowErrors} for:item="err">
+                                    <li key={err.id}>
+                                        <span class="mono">[{err.statusCode}]</span> {err.message}
+                                        <template lwc:if={err.fieldsText}>
+                                            &nbsp;<span class="mono">(Fields: {err.fieldsText})</span>
+                                        </template>
+                                    </li>
+                                </template>
+                            </ul>
+                        </div>
+                    </template>
+
+                    <template lwc:if={hasSingleFilteredDiffs}>
+                        <div class="table-scroll-container" style="max-height: 42vh">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 22%">Field</th>
+                                        <th style="width: 15%">Source</th>
+                                        <th style="width: 19%">Attributed To</th>
+                                        <th style="width: 22%">Before (Current DB)</th>
+                                        <th style="width: 22%">After (Simulated)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={singleFilteredDiffs} for:item="d">
+                                        <tr key={d.rowKey} class={d.rowClass}>
+                                            <td>
+                                                <div><strong>{d.label}</strong></div>
+                                                <div class="api-name-cell" style="font-size: 0.7rem">{d.apiName}</div>
+                                            </td>
+                                            <td><span class={d.sourceBadgeClass}>{d.sourceLabel}</span></td>
+                                            <td class="mono">{d.attributedDisplay}</td>
+                                            <td><span class="mono">{d.beforeDisplay}</span></td>
+                                            <td><span class="mono">{d.afterDisplay}</span></td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state" style="padding: 1.25rem">
+                            No field changes match the current filter.
+                        </div>
+                    </template>
+                </template>
+
+                <!-- Batch Mode -->
+                <template lwc:else>
+                    <div class="table-scroll-container" style="max-height: 45vh">
+                        <table class="dev-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 52px">#</th>
+                                    <th style="width: 95px">Status</th>
+                                    <th style="width: 95px">Action</th>
+                                    <th style="width: 175px">Record ID</th>
+                                    <th style="width: 120px">Changes</th>
+                                    <th>Errors / Side Effects</th>
+                                    <th style="width: 110px">Diff</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={batchRows} for:item="brow">
+                                    <tr key={brow.rowKey}>
+                                        <td class="slds-text-color_weak">{brow.rowNumber}</td>
+                                        <td><span class={brow.statusBadgeClass}>{brow.statusLabel}</span></td>
+                                        <td class="mono">{brow.action}</td>
+                                        <td>
+                                            <template lwc:if={brow.hasValidId}>
+                                                <button
+                                                    type="button"
+                                                    class="id-link"
+                                                    data-id={brow.recordId}
+                                                    onclick={handleInspectRecordId}
+                                                >
+                                                    {brow.recordId}
+                                                </button>
+                                            </template>
+                                            <template lwc:else>
+                                                <span class="mono">{brow.recordId}</span>
+                                            </template>
+                                        </td>
+                                        <td class="mono">{brow.changeCount} total ({brow.sideEffectsCount} auto/fx)</td>
+                                        <td class="slds-text-color_error">{brow.errorText}</td>
+                                        <td>
+                                            <template lwc:if={brow.success}>
+                                                <button
+                                                    type="button"
+                                                    class="icon-btn"
+                                                    data-key={brow.rowKey}
+                                                    onclick={handleToggleRowExpand}
+                                                >
+                                                    {brow.expandLabel}
+                                                </button>
+                                            </template>
+                                        </td>
+                                    </tr>
+                                    <template lwc:if={brow.isExpanded}>
+                                        <tr key={brow.expandedRowKey} class="sim-expanded-row">
+                                            <td colspan="7">
+                                                <template lwc:if={brow.hasFilteredDiffs}>
+                                                    <table class="dev-table sim-nested-table">
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Field</th>
+                                                                <th>Source</th>
+                                                                <th>Attributed To</th>
+                                                                <th>Before</th>
+                                                                <th>After (Simulated)</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <template for:each={brow.filteredDiffs} for:item="nd">
+                                                                <tr key={nd.rowKey} class={nd.rowClass}>
+                                                                    <td class="mono">{nd.apiName}</td>
+                                                                    <td>
+                                                                        <span class={nd.sourceBadgeClass}
+                                                                            >{nd.sourceLabel}</span
+                                                                        >
+                                                                    </td>
+                                                                    <td class="mono">{nd.attributedDisplay}</td>
+                                                                    <td class="mono">{nd.beforeDisplay}</td>
+                                                                    <td class="mono">{nd.afterDisplay}</td>
+                                                                </tr>
+                                                            </template>
+                                                        </tbody>
+                                                    </table>
+                                                </template>
+                                                <template lwc:else>
+                                                    <span class="slds-text-color_weak">
+                                                        No field changes match the current filter for this row.
+                                                    </span>
+                                                </template>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+
+                <!-- Master-Detail Parent Rollup Diffs -->
+                <template lwc:if={hasParentRollupDiffs}>
+                    <div class="slds-m-top_small">
+                        <strong>Parent Roll-Up Summary / Formula Impacts (Simulated)</strong>
+                        <div class="table-scroll-container slds-m-top_xx-small" style="max-height: 20vh">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Parent Object</th>
+                                        <th>Parent Record</th>
+                                        <th>Field</th>
+                                        <th>Before</th>
+                                        <th>After (Simulated)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={parentRollupDiffs} for:item="pr">
+                                        <tr key={pr.key} class="sim-diff-changed">
+                                            <td class="mono">{pr.parentObject}</td>
+                                            <td>
+                                                <button
+                                                    type="button"
+                                                    class="id-link"
+                                                    data-id={pr.parentId}
+                                                    onclick={handleInspectRecordId}
+                                                >
+                                                    {pr.parentName} ({pr.parentId})
+                                                </button>
+                                            </td>
+                                            <td class="api-name-cell">{pr.fieldLabel} ({pr.fieldApiName})</td>
+                                            <td class="mono">{pr.beforeValue}</td>
+                                            <td class="mono">{pr.afterValue}</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </template>
+            </template>
+
+            <!-- SUB-TAB 2: EXECUTION LOG ANALYSIS -->
+            <template lwc:if={isSubTabLog}>
+                <template lwc:if={showLowWorkflowHint}>
+                    <div class="warn-banner slds-m-bottom_small">
+                        Your active DebugLevel has <code>WORKFLOW</code> below <code>FINER</code>; Flow variable
+                        assignments may not be emitted. Delete or use <code>OrgCockpit_Sim_Debug</code> for full Flow
+                        attribution.
+                    </div>
+                </template>
+
+                <div class="toolbar-group slds-m-bottom_small">
+                    <span class="type-badge custom">Triggers: {logSummary.triggersCount}</span>
+                    <span class="type-badge good">Flows: {logSummary.flowsCount}</span>
+                    <span class="type-badge">
+                        Validation: {logSummary.validationPassCount} Pass / {logSummary.validationFailCount} Fail
+                    </span>
+                    <span class="type-badge">Workflow Actions: {logSummary.workflowCount}</span>
+                    <span class="type-badge warn">
+                        Cascading DML: {logSummary.cascadingDmlCount} ({logSummary.otherObjectDmlCount} on other
+                        objects)
+                    </span>
+                    <span class="type-badge">
+                        Automation SOQL: {logSummary.soqlCount} ({logSummary.duplicateSoqlCount} dup)
+                    </span>
+                </div>
+
+                <template lwc:if={hasLogCascadingDml}>
+                    <div class="slds-m-bottom_small">
+                        <strong>Cascading DML Operations Executed Inside Transaction (All Rolled Back)</strong>
+                        <div class="table-scroll-container slds-m-top_xx-small" style="max-height: 22vh">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Operation</th>
+                                        <th>SObject</th>
+                                        <th>Rows</th>
+                                        <th>Triggered By</th>
+                                        <th>Scope</th>
+                                        <th>Duration</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={logCascadingDml} for:item="cd">
+                                        <tr key={cd.id}>
+                                            <td class="mono">{cd.op}</td>
+                                            <td class="api-name-cell">{cd.sobjectType}</td>
+                                            <td class="mono">{cd.rows}</td>
+                                            <td class="mono">{cd.triggeredBy}</td>
+                                            <td><span class={cd.scopeBadgeClass}>{cd.scopeLabel}</span></td>
+                                            <td class="mono">{cd.durationMs} ms</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </template>
+
+                <template lwc:if={hasLogExecutionSteps}>
+                    <div class="slds-m-bottom_small">
+                        <strong>Order of Execution (Triggers, Flows, Validation Rules, Workflows)</strong>
+                        <div class="table-scroll-container slds-m-top_xx-small" style="max-height: 24vh">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Type</th>
+                                        <th>Component Name</th>
+                                        <th>Detail</th>
+                                        <th>Duration</th>
+                                        <th>Line</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={logExecutionSteps} for:item="st">
+                                        <tr key={st.id}>
+                                            <td><span class={st.badgeClass}>{st.kind}</span></td>
+                                            <td class="mono"><strong>{st.name}</strong></td>
+                                            <td class="mono">{st.detail}</td>
+                                            <td class="mono">{st.durationMs} ms</td>
+                                            <td class="mono">L{st.lineNumber}</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </template>
+
+                <template lwc:if={hasLogSoqlQueries}>
+                    <div class="slds-m-bottom_small">
+                        <strong>Automation SOQL Queries ({logSoqlQueries.length})</strong>
+                        <div class="table-scroll-container slds-m-top_xx-small" style="max-height: 20vh">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Query</th>
+                                        <th>Rows</th>
+                                        <th>Count</th>
+                                        <th>Duration</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={logSoqlQueries} for:item="sq">
+                                        <tr key={sq.id}>
+                                            <td class="mono">{sq.query}</td>
+                                            <td class="mono">{sq.rows}</td>
+                                            <td>
+                                                <template lwc:if={sq.isDuplicate}>
+                                                    <span class="type-badge warn">{sq.executionCount}x (Dup)</span>
+                                                </template>
+                                                <template lwc:else>
+                                                    <span class="mono">1x</span>
+                                                </template>
+                                            </td>
+                                            <td class="mono">{sq.durationMs} ms</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </template>
+
+                <template lwc:if={hasLogDebugLines}>
+                    <div>
+                        <strong>USER_DEBUG Output ({logDebugLines.length})</strong>
+                        <div class="table-scroll-container slds-m-top_xx-small" style="max-height: 16vh">
+                            <table class="dev-table">
+                                <tbody>
+                                    <template for:each={logDebugLines} for:item="dl">
+                                        <tr key={dl.id}>
+                                            <td class="mono" style="width: 65px">L{dl.lineNumber}</td>
+                                            <td class="mono">{dl.message}</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </template>
+            </template>
+        </template>
+    </div>
+</template>
