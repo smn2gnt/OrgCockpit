@@ -7,9 +7,6 @@
         OrgCockpit native Salesforce Developer Tools workspace (Record All-Fields Inspector, SOQL/SOSL Data Export, REST
         and Bulk API 2.0 Data Import, Metadata Explorer, and Debug Logs / Trace Flag Manager).
     </description>
-    <capabilities>
-        <capability>lightning__dynamicComponent</capability>
-    </capabilities>
     <targets>
         <target>lightning__Tab</target>
         <target>lightning__AppPage</target>

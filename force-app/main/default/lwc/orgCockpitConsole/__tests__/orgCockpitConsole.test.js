@@ -14,7 +14,6 @@ import {
     setTabLabel
 } from 'lightning/platformWorkspaceApi';
 import OrgCockpitConsole from 'c/orgCockpitConsole';
-import { TOOL_REGISTRY } from '../toolRegistry';
 import {
     HANDOFF_KEY_PREFIX,
     LIVE_RECORD_KEY_PREFIX,
@@ -2217,39 +2216,25 @@ describe('c-org-cockpit-console (authorized)', () => {
         expect(element.shadowRoot.querySelector('.org-status-popover')).toBeNull();
     });
 
-    it('renders inline retry card when dynamic tool import fails and recovers on Retry', async () => {
-        const healthTool = TOOL_REGISTRY.find((t) => t.id === 'health');
-        const originalLoader = healthTool.loader;
-        let shouldFail = true;
-        healthTool.loader = jest.fn(() =>
-            shouldFail ? Promise.reject(new Error('Network chunk load error')) : originalLoader()
-        );
+    it('lazily mounts static tool components on first visit and preserves them across tab switches', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+        setupMockBridge(element);
+        await flushPromises(8);
 
-        try {
-            const element = createElement('c-org-cockpit-console', {
-                is: OrgCockpitConsole
-            });
-            document.body.appendChild(element);
-            await flushPromises(8);
-            setupMockBridge(element);
-            await flushPromises(8);
+        expect(element.shadowRoot.querySelector('[data-tool-component="record"]')).not.toBeNull();
+        expect(element.shadowRoot.querySelector('[data-tool-component="health"]')).toBeNull();
 
-            element.shadowRoot.querySelector('button.nav-tab[data-tab="health"]').click();
-            await flushPromises(10);
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="health"]').click();
+        await flushPromises(8);
+        expect(element.shadowRoot.querySelector('[data-tool-component="health"]')).not.toBeNull();
 
-            const errorState = element.shadowRoot.querySelector('.tool-error-state');
-            expect(errorState).not.toBeNull();
-            expect(errorState.textContent).toContain('Network chunk load error');
-
-            shouldFail = false;
-            element.shadowRoot.querySelector('button[data-action="retry-tool-load"][data-tool="health"]').click();
-            await flushPromises(12);
-
-            expect(element.shadowRoot.querySelector('.tool-error-state')).toBeNull();
-            expect(element.shadowRoot.querySelector('[data-tool-component="health"]')).not.toBeNull();
-        } finally {
-            healthTool.loader = originalLoader;
-        }
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="record"]').click();
+        await flushPromises(8);
+        expect(element.shadowRoot.querySelector('[data-tool-component="health"]')).not.toBeNull();
     });
 
     it('handles simulate_dry_run confirmation modal in Production and opens captured log in Debug Logs tab', async () => {

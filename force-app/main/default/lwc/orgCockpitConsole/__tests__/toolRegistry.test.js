@@ -1,6 +1,5 @@
 import {
     DEFAULT_PINNED_TOOL_IDS,
-    OVERLAY_LOADERS,
     TOOL_CATEGORIES,
     TOOL_REGISTRY,
     VALID_TOOL_IDS,
@@ -12,7 +11,7 @@ import {
 } from '../toolRegistry';
 
 describe('toolRegistry', () => {
-    it('defines unique tools with valid categories, icons, and dynamic loader functions', () => {
+    it('defines unique tools with valid categories, icons, and static component tags', () => {
         const categoryIds = new Set(TOOL_CATEGORIES.map((c) => c.id));
         const seenIds = new Set();
 
@@ -24,12 +23,9 @@ describe('toolRegistry', () => {
             expect(categoryIds.has(tool.category)).toBe(true);
             expect(tool.label).toBeTruthy();
             expect(tool.icon).toMatch(/^utility:/);
-            expect(typeof tool.loader).toBe('function');
+            expect(tool.componentTag).toMatch(/^c-sf-/);
             expect(VALID_TOOL_IDS.has(tool.id)).toBe(true);
         });
-
-        expect(typeof OVERLAY_LOADERS.commandPalette).toBe('function');
-        expect(typeof OVERLAY_LOADERS.quickUsers).toBe('function');
     });
 
     it('resolves tools and category labels safely', () => {

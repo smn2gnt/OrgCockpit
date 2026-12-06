@@ -19,7 +19,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: false,
         snapshotKey: 'recordInspector',
         commandKeywords: 'record inspector fields edit',
-        loader: () => import('c/sfRecordInspector')
+        componentTag: 'c-sf-record-inspector'
     },
     {
         id: 'soql',
@@ -32,7 +32,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: true,
         snapshotKey: 'soql',
         commandKeywords: 'soql sosl query export',
-        loader: () => import('c/sfSoqlWorkspace')
+        componentTag: 'c-sf-soql-workspace'
     },
     {
         id: 'import',
@@ -45,7 +45,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: true,
         snapshotKey: 'dataImport',
         commandKeywords: 'import insert update upsert delete bulk csv',
-        loader: () => import('c/sfDataImport')
+        componentTag: 'c-sf-data-import'
     },
     {
         id: 'metadata',
@@ -58,7 +58,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: true,
         snapshotKey: 'metadata',
         commandKeywords: 'metadata explorer describe object schema dictionary',
-        loader: () => import('c/sfMetadataExplorer')
+        componentTag: 'c-sf-metadata-explorer'
     },
     {
         id: 'logs',
@@ -71,7 +71,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: false,
         snapshotKey: null,
         commandKeywords: 'debug logs trace visualiser replay flamegraph',
-        loader: () => import('c/sfLogVisualiser')
+        componentTag: 'c-sf-log-visualiser'
     },
     {
         id: 'events',
@@ -84,7 +84,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: true,
         snapshotKey: 'events',
         commandKeywords: 'events cdc platform event pushtopic stream publish empapi diff',
-        loader: () => import('c/sfEventStreamer')
+        componentTag: 'c-sf-event-streamer'
     },
     {
         id: 'health',
@@ -97,7 +97,7 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: false,
         snapshotKey: 'orgHealth',
         commandKeywords: 'org health limits api storage async batch queueable future cron scheduled',
-        loader: () => import('c/sfOrgHealth')
+        componentTag: 'c-sf-org-health'
     },
     {
         id: 'users',
@@ -110,14 +110,9 @@ export const TOOL_REGISTRY = [
         needsObjectCatalog: false,
         snapshotKey: null,
         commandKeywords: 'users permissions loginas freeze pset',
-        loader: () => import('c/sfUserQuickActions')
+        componentTag: 'c-sf-user-quick-actions'
     }
 ];
-
-export const OVERLAY_LOADERS = {
-    commandPalette: () => import('c/sfCommandPalette'),
-    quickUsers: () => import('c/sfUserQuickActions')
-};
 
 const TOOL_BY_ID = new Map(TOOL_REGISTRY.map((t) => [t.id, t]));
 

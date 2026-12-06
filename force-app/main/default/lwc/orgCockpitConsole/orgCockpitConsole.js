@@ -38,7 +38,6 @@ import {
 } from 'c/orgCockpitService';
 import {
     DEFAULT_PINNED_TOOL_IDS,
-    OVERLAY_LOADERS,
     VALID_TOOL_IDS,
     buildCommandPaletteTools,
     buildRailViewModel,
@@ -132,21 +131,16 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     @track activeTab = 'record';
     @track bridgeReady = false;
-    @track toolCtors = {
-        record: null,
-        soql: null,
-        import: null,
-        metadata: null,
-        logs: null,
-        events: null,
-        health: null,
-        users: null
+    @track mountedTools = {
+        record: false,
+        soql: false,
+        import: false,
+        metadata: false,
+        logs: false,
+        events: false,
+        health: false,
+        users: false
     };
-    @track commandPaletteCtor = null;
-    @track loadingTools = {};
-    @track toolLoadErrors = {};
-    @track isLoadingCommandPalette = false;
-    @track commandPaletteLoadError = '';
     @track railCollapsedPref = null;
     @track pinnedToolIds = [...DEFAULT_PINNED_TOOL_IDS];
     @track isOrgStatusPopoverOpen = false;
@@ -314,8 +308,6 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     _liveRecordChannel = null;
     _lastSyncedRecordTs = 0;
     _lastBroadcastRecordId = '';
-    _toolLoadPromises = new Map();
-    _commandPaletteLoadPromise = null;
     _pendingToolActions = new Map();
     _pendingToolSnapshots = {};
     _workspaceToolsMeta = buildCommandPaletteTools();
@@ -413,7 +405,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 }
             });
         }
-        if (this.isCommandPaletteOpen && this.commandPaletteCtor && !this._commandPaletteFocusedForOpen) {
+        if (this.isCommandPaletteOpen && !this._commandPaletteFocusedForOpen) {
             const paletteEl = this.getToolElement('command-palette');
             if (paletteEl && typeof paletteEl.focusInput === 'function') {
                 this._commandPaletteFocusedForOpen = true;
@@ -1380,99 +1372,21 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             this.loadGlobalObjectsCatalog();
         }
 
-        if (this.toolCtors[toolId]) {
-            Promise.resolve().then(() => this.flushPendingToolWork(toolId));
-            return this.toolCtors[toolId];
+        if (!this.mountedTools[toolId]) {
+            this.mountedTools = { ...this.mountedTools, [toolId]: true };
         }
 
-        if (this._toolLoadPromises.has(toolId)) {
-            return this._toolLoadPromises.get(toolId);
-        }
-
-        this.loadingTools = { ...this.loadingTools, [toolId]: true };
-        if (this.toolLoadErrors[toolId]) {
-            const nextErrors = { ...this.toolLoadErrors };
-            delete nextErrors[toolId];
-            this.toolLoadErrors = nextErrors;
-        }
-
-        const loadPromise = (async () => {
-            try {
-                const mod = await tool.loader();
-                const ctor = mod && mod.default ? mod.default : mod;
-                if (!ctor) {
-                    throw new Error(`Module for ${tool.label} did not export a component constructor.`);
-                }
-                this.toolCtors = { ...this.toolCtors, [toolId]: ctor };
-                const nextLoading = { ...this.loadingTools };
-                delete nextLoading[toolId];
-                this.loadingTools = nextLoading;
-
-                await Promise.resolve();
-                await Promise.resolve();
-                this.flushPendingToolWork(toolId);
-                return ctor;
-            } catch (err) {
-                const baseMsg = (err && err.message) || `Could not dynamically load ${tool.label}.`;
-                this.toolLoadErrors = { ...this.toolLoadErrors, [toolId]: baseMsg };
-                return null;
-            } finally {
-                this._toolLoadPromises.delete(toolId);
-                if (this.loadingTools[toolId]) {
-                    const nextLoading = { ...this.loadingTools };
-                    delete nextLoading[toolId];
-                    this.loadingTools = nextLoading;
-                }
-            }
-        })();
-
-        this._toolLoadPromises.set(toolId, loadPromise);
-        return loadPromise;
-    }
-
-    handleRetryLoadTool(event) {
-        const toolId = event.currentTarget && event.currentTarget.dataset.tool;
-        if (!toolId) return;
-        const nextErrors = { ...this.toolLoadErrors };
-        delete nextErrors[toolId];
-        this.toolLoadErrors = nextErrors;
-        this.ensureToolLoaded(toolId);
+        await Promise.resolve();
+        await Promise.resolve();
+        this.flushPendingToolWork(toolId);
+        return true;
     }
 
     async ensureCommandPaletteLoaded() {
-        if (this.commandPaletteCtor) {
-            Promise.resolve().then(() => {
-                this.getToolElement('command-palette')?.focusInput?.();
-            });
-            return this.commandPaletteCtor;
-        }
-        if (this._commandPaletteLoadPromise) {
-            return this._commandPaletteLoadPromise;
-        }
-        this.isLoadingCommandPalette = true;
-        this.commandPaletteLoadError = '';
-        this._commandPaletteLoadPromise = (async () => {
-            try {
-                const mod = await OVERLAY_LOADERS.commandPalette();
-                const ctor = mod && mod.default ? mod.default : mod;
-                if (!ctor) {
-                    throw new Error('Command Palette module did not export a component constructor.');
-                }
-                this.commandPaletteCtor = ctor;
-                this.isLoadingCommandPalette = false;
-                await Promise.resolve();
-                await Promise.resolve();
-                this.getToolElement('command-palette')?.focusInput?.();
-                return ctor;
-            } catch (err) {
-                this.commandPaletteLoadError = (err && err.message) || 'Failed to load Command Palette.';
-                return null;
-            } finally {
-                this._commandPaletteLoadPromise = null;
-                this.isLoadingCommandPalette = false;
-            }
-        })();
-        return this._commandPaletteLoadPromise;
+        await Promise.resolve();
+        await Promise.resolve();
+        this.getToolElement('command-palette')?.focusInput?.();
+        return true;
     }
 
     invokeToolMethod(toolId, method, args = [], { activate = false, loadIfMissing = true } = {}) {
@@ -1535,82 +1449,22 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
 
     get shouldRenderRecordPane() {
-        return Boolean(
-            this.toolCtors.record || this.loadingTools.record || this.toolLoadErrors.record || this.isTabRecord
-        );
+        return Boolean(this.mountedTools.record || this.isTabRecord);
     }
     get shouldRenderSoqlPane() {
-        return Boolean(this.toolCtors.soql || this.loadingTools.soql || this.toolLoadErrors.soql || this.isTabSoql);
+        return Boolean(this.mountedTools.soql || this.isTabSoql);
     }
     get shouldRenderImportPane() {
-        return Boolean(
-            this.toolCtors.import || this.loadingTools.import || this.toolLoadErrors.import || this.isTabImport
-        );
+        return Boolean(this.mountedTools.import || this.isTabImport);
     }
     get shouldRenderMetadataPane() {
-        return Boolean(
-            this.toolCtors.metadata || this.loadingTools.metadata || this.toolLoadErrors.metadata || this.isTabMetadata
-        );
+        return Boolean(this.mountedTools.metadata || this.isTabMetadata);
     }
     get shouldRenderEventsPane() {
-        return Boolean(
-            this.toolCtors.events || this.loadingTools.events || this.toolLoadErrors.events || this.isTabEvents
-        );
+        return Boolean(this.mountedTools.events || this.isTabEvents);
     }
     get shouldRenderHealthPane() {
-        return Boolean(
-            this.toolCtors.health || this.loadingTools.health || this.toolLoadErrors.health || this.isTabHealth
-        );
-    }
-
-    get recordLoadError() {
-        return this.toolLoadErrors.record || '';
-    }
-    get soqlLoadError() {
-        return this.toolLoadErrors.soql || '';
-    }
-    get importLoadError() {
-        return this.toolLoadErrors.import || '';
-    }
-    get metadataLoadError() {
-        return this.toolLoadErrors.metadata || '';
-    }
-    get logsLoadError() {
-        return this.toolLoadErrors.logs || '';
-    }
-    get eventsLoadError() {
-        return this.toolLoadErrors.events || '';
-    }
-    get healthLoadError() {
-        return this.toolLoadErrors.health || '';
-    }
-    get usersLoadError() {
-        return this.toolLoadErrors.users || '';
-    }
-
-    get isLoadingRecordTool() {
-        return Boolean(this.loadingTools.record && !this.toolCtors.record);
-    }
-    get isLoadingSoqlTool() {
-        return Boolean(this.loadingTools.soql && !this.toolCtors.soql);
-    }
-    get isLoadingImportTool() {
-        return Boolean(this.loadingTools.import && !this.toolCtors.import);
-    }
-    get isLoadingMetadataTool() {
-        return Boolean(this.loadingTools.metadata && !this.toolCtors.metadata);
-    }
-    get isLoadingLogsTool() {
-        return Boolean(this.loadingTools.logs && !this.toolCtors.logs);
-    }
-    get isLoadingEventsTool() {
-        return Boolean(this.loadingTools.events && !this.toolCtors.events);
-    }
-    get isLoadingHealthTool() {
-        return Boolean(this.loadingTools.health && !this.toolCtors.health);
-    }
-    get isLoadingUsersTool() {
-        return Boolean(this.loadingTools.users && !this.toolCtors.users);
+        return Boolean(this.mountedTools.health || this.isTabHealth);
     }
 
     get isRailCollapsed() {
