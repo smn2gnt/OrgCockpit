@@ -5,7 +5,42 @@ public with sharing class OrgCockpitSimulatorController {
     private static final Integer MAX_RECORDS_PER_TX = 200;
     private static final Integer MAX_SOQL_LEN = 75000;
     private static final Integer MAX_PARENT_ROLLUP_BATCH = 25;
-    private static final Integer MAX_PARENT_OBJECTS = 3;
+    private static final Integer MAX_PARENT_OBJECTS = 5;
+    private static final Integer MAX_RELATED_TARGETS = 6;
+
+    private static final Set<String> SKIP_SYSTEM_LOOKUPS = new Set<String>{
+        'createdbyid',
+        'lastmodifiedbyid',
+        'ownerid',
+        'recordtypeid',
+        'masterrecordid',
+        'individualid',
+        'businesshoursid'
+    };
+
+    private static final Set<String> PRIORITY_RELATED_FIELDS = new Set<String>{
+        'name',
+        'subject',
+        'title',
+        'casenumber',
+        'status',
+        'stagename',
+        'priority',
+        'type',
+        'industry',
+        'rating',
+        'description',
+        'amount',
+        'activitydate',
+        'closedate',
+        'whatid',
+        'whoid',
+        'accountid',
+        'contactid',
+        'opportunityid',
+        'parentid',
+        'isclosed'
+    };
 
     private static final Set<String> SYSTEM_DEFAULT_FIELDS = new Set<String>{
         'id',
@@ -46,10 +81,27 @@ public with sharing class OrgCockpitSimulatorController {
     private class ParentSnapshot {
         public String parentObjectName;
         public String relationshipField;
+        public Boolean isMasterDetail;
         public List<String> calcFieldNames;
+        public List<String> watchedFieldNames;
         public String displayField;
         public Map<Id, SObject> beforeById;
         public Map<Id, SObject> afterById;
+    }
+
+    private class RelatedTargetConfig {
+        public String objectApiName;
+        public Boolean wantsInsert;
+        public Boolean wantsUpdate;
+        public Boolean wantsDelete;
+        public Boolean hasIsDeleted;
+        public Boolean hasSystemModstamp;
+        public String displayField;
+        public List<String> summaryFields;
+        public Map<String, String> fieldLabelsByApi;
+        public Set<Id> preCreatedIds;
+        public Map<Id, SObject> preModifiedById;
+        public Set<Id> preDeletedIds;
     }
 
     private static void enforceAccess() {
@@ -270,38 +322,33 @@ public with sharing class OrgCockpitSimulatorController {
                 beforeById = queryRecordsByIds(canonicalObjectName, queryFieldNames, targetIds);
             }
         } else if (operation == 'upsert' && externalIdToken != null) {
-            List<Object> extVals = new List<Object>();
-            for (SObject rec : typedRecords) {
-                Object ev = rec.get(canonicalExtIdField);
+            for (SObject existing : queryExistingByExternalId(canonicalObjectName, queryFieldNames, externalIdToken, typedRecords)) {
+                Object ev = existing.get(canonicalExtIdField);
                 if (ev != null) {
-                    extVals.add(ev);
+                    beforeByExtVal.put(String.valueOf(ev), existing);
                 }
-            }
-            if (!extVals.isEmpty()) {
-                String extQuery = 'SELECT ' + String.join(queryFieldNames, ', ') +
-                    ' FROM ' + canonicalObjectName +
-                    ' WHERE ' + canonicalExtIdField + ' IN :extVals';
-                for (SObject existing : Database.query(extQuery)) {
-                    Object ev = existing.get(canonicalExtIdField);
-                    if (ev != null) {
-                        beforeByExtVal.put(String.valueOf(ev), existing);
-                    }
-                    beforeById.put(existing.Id, existing);
-                }
+                beforeById.put(existing.Id, existing);
             }
         }
 
-        // Master-Detail parent rollup before-snapshot for small batches
+        // Parent lookup & Master-Detail rollup before-snapshot for small batches
         List<ParentSnapshot> parentSnapshots = new List<ParentSnapshot>();
         if (includeParentRollups && typedRecords.size() <= MAX_PARENT_ROLLUP_BATCH) {
             parentSnapshots = captureParentBeforeSnapshots(dsr, typedRecords, beforeById);
         }
+
+        // Targeted related-object DML baseline (when requested, e.g. from log analysis)
+        Datetime relatedWindowStart = Datetime.now().addSeconds(-2);
+        Id currentUserId = UserInfo.getUserId();
+        List<RelatedTargetConfig> relatedTargets = parseRelatedTargets(req.get('relatedDmlTargets'));
+        captureRelatedBeforeBaselines(relatedTargets, relatedWindowStart, currentUserId);
 
         // Execute DML inside Savepoint + Rollback
         List<Database.SaveResult> saveResults = null;
         List<Database.UpsertResult> upsertResults = null;
         List<Database.DeleteResult> deleteResults = null;
         Map<Id, SObject> afterById = new Map<Id, SObject>();
+        List<Map<String, Object>> targetRelatedRecords = new List<Map<String, Object>>();
         LimitSnapshot beforeLim = null;
         LimitSnapshot afterDmlLim = null;
         Long dmlDurationMs = 0;
@@ -338,20 +385,35 @@ public with sharing class OrgCockpitSimulatorController {
                 afterById = queryRecordsByIds(canonicalObjectName, queryFieldNames, succeededIds);
             }
 
-            // Re-query Master-Detail parent rollup fields inside transaction
+            // Re-query parent lookup / Master-Detail fields inside transaction
             for (ParentSnapshot ps : parentSnapshots) {
                 if (!ps.beforeById.isEmpty()) {
                     List<String> pFields = new List<String>{ 'Id' };
                     if (String.isNotBlank(ps.displayField) && ps.displayField != 'Id') {
                         pFields.add(ps.displayField);
                     }
-                    pFields.addAll(ps.calcFieldNames);
+                    for (String wf : ps.watchedFieldNames) {
+                        if (wf != 'Id' && wf != ps.displayField) {
+                            pFields.add(wf);
+                        }
+                    }
                     Set<Id> pIds = ps.beforeById.keySet();
                     String pSoql = 'SELECT ' + String.join(pFields, ', ') +
                         ' FROM ' + ps.parentObjectName +
                         ' WHERE Id IN :pIds';
                     ps.afterById = new Map<Id, SObject>(Database.query(pSoql));
                 }
+            }
+
+            // Capture inserted/updated/deleted records on targeted related SObjects before rollback
+            if (!relatedTargets.isEmpty()) {
+                targetRelatedRecords = captureRelatedAfterChanges(
+                    relatedTargets,
+                    relatedWindowStart,
+                    currentUserId,
+                    canonicalObjectName,
+                    succeededIds
+                );
             }
         } catch (Exception ex) {
             if (afterDmlLim == null) {
@@ -498,8 +560,12 @@ public with sharing class OrgCockpitSimulatorController {
             });
         }
 
-        // Compute parent rollup diffs
+        // Compute parent rollup diffs and unified affected related records
         List<Map<String, Object>> parentRollupDiffs = computeParentRollupDiffs(parentSnapshots);
+        List<Map<String, Object>> affectedRelatedRecords = buildAffectedRelatedRecords(
+            parentSnapshots,
+            targetRelatedRecords
+        );
 
         // Compute governor limit deltas
         Map<String, Object> limitsMap = buildLimitsPayload(beforeLim, afterDmlLim);
@@ -523,12 +589,14 @@ public with sharing class OrgCockpitSimulatorController {
                 'changedRecordCount' => changedRecordCount,
                 'totalFieldChanges' => totalFieldChanges,
                 'automationChanges' => automationChanges,
-                'formulaChanges' => formulaChanges
+                'formulaChanges' => formulaChanges,
+                'relatedRecordsAffected' => affectedRelatedRecords.size()
             },
             'limits' => limitsMap,
             'sideEffectWarnings' => sideEffectWarnings,
             'rows' => rowResults,
-            'parentRollupDiffs' => parentRollupDiffs
+            'parentRollupDiffs' => parentRollupDiffs,
+            'affectedRelatedRecords' => affectedRelatedRecords
         };
 
         return JSON.serialize(responsePayload);
@@ -586,6 +654,76 @@ public with sharing class OrgCockpitSimulatorController {
         return new Map<Id, SObject>(Database.query(soql));
     }
 
+    @TestVisible
+    private static List<SObject> queryExistingByExternalId(
+        String objectApiName,
+        List<String> fields,
+        Schema.SObjectField externalIdToken,
+        List<SObject> typedRecords
+    ) {
+        if (externalIdToken == null || typedRecords == null || typedRecords.isEmpty()) {
+            return new List<SObject>();
+        }
+        Schema.DescribeFieldResult extDfr = externalIdToken.getDescribe();
+        String canonicalExtIdField = extDfr.getName();
+        Schema.DisplayType extType = extDfr.getType();
+        String baseSelect = 'SELECT ' + String.join(fields, ', ') + ' FROM ' + objectApiName + ' WHERE ' + canonicalExtIdField + ' IN :';
+
+        if (
+            extType == Schema.DisplayType.DOUBLE ||
+            extType == Schema.DisplayType.CURRENCY ||
+            extType == Schema.DisplayType.PERCENT ||
+            extType == Schema.DisplayType.INTEGER ||
+            extType == Schema.DisplayType.LONG
+        ) {
+            Set<Decimal> extDecimals = new Set<Decimal>();
+            for (SObject rec : typedRecords) {
+                Object ev = rec.get(canonicalExtIdField);
+                if (ev != null && String.isNotBlank(String.valueOf(ev))) {
+                    try {
+                        extDecimals.add(Decimal.valueOf(String.valueOf(ev).trim()));
+                    } catch (Exception ignored) {
+                        // Skip non-numeric external ID literal
+                    }
+                }
+            }
+            if (extDecimals.isEmpty()) {
+                return new List<SObject>();
+            }
+            return Database.query(baseSelect + 'extDecimals');
+        }
+
+        if (extType == Schema.DisplayType.ID) {
+            Set<Id> extIds = new Set<Id>();
+            for (SObject rec : typedRecords) {
+                Object ev = rec.get(canonicalExtIdField);
+                if (ev != null && String.isNotBlank(String.valueOf(ev))) {
+                    try {
+                        extIds.add((Id) String.valueOf(ev).trim());
+                    } catch (Exception ignored) {
+                        // Skip malformed ID
+                    }
+                }
+            }
+            if (extIds.isEmpty()) {
+                return new List<SObject>();
+            }
+            return Database.query(baseSelect + 'extIds');
+        }
+
+        Set<String> extStrings = new Set<String>();
+        for (SObject rec : typedRecords) {
+            Object ev = rec.get(canonicalExtIdField);
+            if (ev != null && String.isNotBlank(String.valueOf(ev))) {
+                extStrings.add(String.valueOf(ev));
+            }
+        }
+        if (extStrings.isEmpty()) {
+            return new List<SObject>();
+        }
+        return Database.query(baseSelect + 'extStrings');
+    }
+
     private static List<ParentSnapshot> captureParentBeforeSnapshots(
         Schema.DescribeSObjectResult childDsr,
         List<SObject> typedRecords,
@@ -597,7 +735,11 @@ public with sharing class OrgCockpitSimulatorController {
                 break;
             }
             Schema.DescribeFieldResult dfr = sof.getDescribe();
-            if (dfr.getRelationshipOrder() == null || !dfr.isAccessible() || dfr.getReferenceTo().isEmpty()) {
+            if (!dfr.isAccessible() || dfr.getReferenceTo().isEmpty() || dfr.isNamePointing()) {
+                continue;
+            }
+            String relFieldLower = dfr.getName().toLowerCase();
+            if (SKIP_SYSTEM_LOOKUPS.contains(relFieldLower)) {
                 continue;
             }
             String relField = dfr.getName();
@@ -623,24 +765,55 @@ public with sharing class OrgCockpitSimulatorController {
             }
 
             Schema.DescribeSObjectResult parentDsr = dfr.getReferenceTo()[0].getDescribe();
-            if (!parentDsr.isAccessible()) {
+            if (!parentDsr.isAccessible() || !parentDsr.isQueryable()) {
                 continue;
             }
             List<String> calcFields = new List<String>();
+            List<String> extraWatchedFields = new List<String>();
             String displayField = 'Id';
             for (Schema.SObjectField psof : parentDsr.fields.getMap().values()) {
                 Schema.DescribeFieldResult pdfr = psof.getDescribe();
                 if (!pdfr.isAccessible()) {
                     continue;
                 }
+                Schema.DisplayType pdt = pdfr.getType();
+                if (pdt == Schema.DisplayType.BASE64 || pdt == Schema.DisplayType.ADDRESS || pdt == Schema.DisplayType.LOCATION) {
+                    continue;
+                }
+                String pName = pdfr.getName();
+                String pLow = pName.toLowerCase();
                 if (pdfr.isNameField()) {
-                    displayField = pdfr.getName();
+                    displayField = pName;
                 }
                 if (pdfr.isCalculated()) {
-                    calcFields.add(pdfr.getName());
+                    calcFields.add(pName);
+                } else if (
+                    !SYSTEM_DEFAULT_FIELDS.contains(pLow) &&
+                    pLow != 'lastactivitydate' &&
+                    pLow != 'lastreferenceddate' &&
+                    pLow != 'lastvieweddate' &&
+                    (pdfr.isCustom() || PRIORITY_RELATED_FIELDS.contains(pLow) || pdfr.isUpdateable())
+                ) {
+                    extraWatchedFields.add(pName);
                 }
             }
-            if (calcFields.isEmpty()) {
+
+            List<String> watchedFieldNames = new List<String>();
+            for (String cf : calcFields) {
+                if (watchedFieldNames.size() >= 58) {
+                    break;
+                }
+                watchedFieldNames.add(cf);
+            }
+            Integer extraAdded = 0;
+            for (String ef : extraWatchedFields) {
+                if (watchedFieldNames.size() >= 58 || extraAdded >= 35) {
+                    break;
+                }
+                watchedFieldNames.add(ef);
+                extraAdded++;
+            }
+            if (watchedFieldNames.isEmpty()) {
                 continue;
             }
 
@@ -648,11 +821,10 @@ public with sharing class OrgCockpitSimulatorController {
             if (displayField != 'Id') {
                 pSelect.add(displayField);
             }
-            for (String cf : calcFields) {
-                if (pSelect.size() >= 60) {
-                    break;
+            for (String wf : watchedFieldNames) {
+                if (wf != 'Id' && wf != displayField) {
+                    pSelect.add(wf);
                 }
-                pSelect.add(cf);
             }
             String soql = 'SELECT ' + String.join(pSelect, ', ') +
                 ' FROM ' + parentDsr.getName() +
@@ -662,18 +834,408 @@ public with sharing class OrgCockpitSimulatorController {
             ParentSnapshot ps = new ParentSnapshot();
             ps.parentObjectName = parentDsr.getName();
             ps.relationshipField = relField;
+            ps.isMasterDetail = dfr.getRelationshipOrder() != null;
             ps.calcFieldNames = new List<String>();
             for (String cf : calcFields) {
                 if (ps.calcFieldNames.size() < 58) {
                     ps.calcFieldNames.add(cf);
                 }
             }
+            ps.watchedFieldNames = watchedFieldNames;
             ps.displayField = displayField;
             ps.beforeById = pBefore;
             ps.afterById = new Map<Id, SObject>();
             snapshots.add(ps);
         }
         return snapshots;
+    }
+
+    private static List<Map<String, Object>> buildAffectedRelatedRecords(
+        List<ParentSnapshot> parentSnapshots,
+        List<Map<String, Object>> targetRelatedRecords
+    ) {
+        List<Map<String, Object>> combined = new List<Map<String, Object>>();
+        Map<String, Integer> indexByKey = new Map<String, Integer>();
+
+        for (ParentSnapshot ps : parentSnapshots) {
+            Schema.SObjectType pType = Schema.getGlobalDescribe().get(ps.parentObjectName);
+            Map<String, Schema.SObjectField> pFieldMap = pType != null
+                ? pType.getDescribe().fields.getMap()
+                : new Map<String, Schema.SObjectField>();
+
+            for (Id pId : ps.beforeById.keySet()) {
+                SObject bRec = ps.beforeById.get(pId);
+                SObject aRec = ps.afterById.get(pId);
+                if (bRec == null || aRec == null) {
+                    continue;
+                }
+                List<Map<String, Object>> changedFields = new List<Map<String, Object>>();
+                for (String wf : ps.watchedFieldNames) {
+                    Object bVal = bRec.get(wf);
+                    Object aVal = aRec.get(wf);
+                    if (!valuesEqual(bVal, aVal)) {
+                        String fLabel = pFieldMap.containsKey(wf) ? pFieldMap.get(wf).getDescribe().getLabel() : wf;
+                        changedFields.add(new Map<String, Object>{
+                            'apiName' => wf,
+                            'label' => fLabel,
+                            'beforeValue' => formatValue(bVal),
+                            'afterValue' => formatValue(aVal)
+                        });
+                    }
+                }
+                if (changedFields.isEmpty()) {
+                    continue;
+                }
+                String parentLabel = ps.displayField != 'Id' && aRec.get(ps.displayField) != null
+                    ? String.valueOf(aRec.get(ps.displayField))
+                    : String.valueOf(pId);
+                String key = String.valueOf(pId) + ':Updated';
+                Map<String, Object> entry = new Map<String, Object>{
+                    'objectApiName' => ps.parentObjectName,
+                    'recordId' => String.valueOf(pId),
+                    'displayName' => parentLabel,
+                    'action' => 'Updated',
+                    'isNewRecord' => false,
+                    'source' => ps.isMasterDetail ? 'Parent Master-Detail (' + ps.relationshipField + ')' : 'Parent Lookup (' + ps.relationshipField + ')',
+                    'changedFields' => changedFields,
+                    'populatedFields' => new List<Map<String, Object>>()
+                };
+                indexByKey.put(key, combined.size());
+                combined.add(entry);
+            }
+        }
+
+        if (targetRelatedRecords != null) {
+            for (Map<String, Object> tr : targetRelatedRecords) {
+                String recId = String.valueOf(tr.get('recordId'));
+                String act = String.valueOf(tr.get('action'));
+                String key = recId + ':' + act;
+                if (indexByKey.containsKey(key)) {
+                    // Prefer parent diff entry when both captured the same updated parent record
+                    continue;
+                }
+                indexByKey.put(key, combined.size());
+                combined.add(tr);
+            }
+        }
+        return combined;
+    }
+
+    private static List<RelatedTargetConfig> parseRelatedTargets(Object rawTargetsObj) {
+        List<RelatedTargetConfig> configs = new List<RelatedTargetConfig>();
+        if (!(rawTargetsObj instanceof List<Object>)) {
+            return configs;
+        }
+        Map<String, Schema.SObjectType> globalDesc = Schema.getGlobalDescribe();
+        Set<String> seenObjs = new Set<String>();
+
+        for (Object item : (List<Object>) rawTargetsObj) {
+            if (configs.size() >= MAX_RELATED_TARGETS) {
+                break;
+            }
+            if (!(item instanceof Map<String, Object>)) {
+                continue;
+            }
+            Map<String, Object> itemMap = (Map<String, Object>) item;
+            String reqName = itemMap.get('objectApiName') == null ? '' : String.valueOf(itemMap.get('objectApiName')).trim();
+            if (String.isBlank(reqName) || !globalDesc.containsKey(reqName)) {
+                continue;
+            }
+            Schema.DescribeSObjectResult relDsr = globalDesc.get(reqName).getDescribe();
+            String canonical = relDsr.getName();
+            if (seenObjs.contains(canonical) || !relDsr.isAccessible() || !relDsr.isQueryable()) {
+                continue;
+            }
+            if (canonical.endsWith('__e') || canonical.endsWith('__b') || canonical.endsWith('__x')) {
+                continue;
+            }
+            Map<String, Schema.SObjectField> fMap = relDsr.fields.getMap();
+            if (!fMap.containsKey('CreatedDate') || !fMap.containsKey('LastModifiedDate') ||
+                !fMap.containsKey('CreatedById') || !fMap.containsKey('LastModifiedById')) {
+                continue;
+            }
+            seenObjs.add(canonical);
+
+            Boolean wantsInsert = false;
+            Boolean wantsUpdate = false;
+            Boolean wantsDelete = false;
+            Object opsObj = itemMap.get('operations');
+            if (opsObj instanceof List<Object> && !((List<Object>) opsObj).isEmpty()) {
+                for (Object opItem : (List<Object>) opsObj) {
+                    String opStr = String.valueOf(opItem).trim().toLowerCase();
+                    if (opStr.contains('insert')) {
+                        wantsInsert = true;
+                    } else if (opStr.contains('update')) {
+                        wantsUpdate = true;
+                    } else if (opStr.contains('upsert')) {
+                        wantsInsert = true;
+                        wantsUpdate = true;
+                    } else if (opStr.contains('delete')) {
+                        wantsDelete = true;
+                    }
+                }
+            }
+            if (!wantsInsert && !wantsUpdate && !wantsDelete) {
+                wantsInsert = true;
+                wantsUpdate = true;
+                wantsDelete = true;
+            }
+
+            RelatedTargetConfig cfg = new RelatedTargetConfig();
+            cfg.objectApiName = canonical;
+            cfg.wantsInsert = wantsInsert;
+            cfg.wantsUpdate = wantsUpdate;
+            cfg.wantsDelete = wantsDelete;
+            cfg.hasIsDeleted = fMap.containsKey('IsDeleted');
+            cfg.hasSystemModstamp = fMap.containsKey('SystemModstamp');
+            cfg.preCreatedIds = new Set<Id>();
+            cfg.preModifiedById = new Map<Id, SObject>();
+            cfg.preDeletedIds = new Set<Id>();
+            populateRelatedSummaryFields(relDsr, cfg);
+            configs.add(cfg);
+        }
+        return configs;
+    }
+
+    private static void populateRelatedSummaryFields(Schema.DescribeSObjectResult relDsr, RelatedTargetConfig cfg) {
+        String displayField = 'Id';
+        List<String> priority = new List<String>();
+        List<String> secondary = new List<String>();
+        Map<String, String> labels = new Map<String, String>();
+
+        for (Schema.SObjectField sof : relDsr.fields.getMap().values()) {
+            Schema.DescribeFieldResult dfr = sof.getDescribe();
+            if (!dfr.isAccessible()) {
+                continue;
+            }
+            Schema.DisplayType dt = dfr.getType();
+            if (dt == Schema.DisplayType.BASE64 || dt == Schema.DisplayType.ADDRESS || dt == Schema.DisplayType.LOCATION) {
+                continue;
+            }
+            String apiName = dfr.getName();
+            String low = apiName.toLowerCase();
+            labels.put(apiName, dfr.getLabel());
+            if (dfr.isNameField()) {
+                displayField = apiName;
+            } else if (displayField == 'Id' && (low == 'subject' || low == 'name' || low == 'casenumber' || low == 'title')) {
+                displayField = apiName;
+            }
+            if (SYSTEM_DEFAULT_FIELDS.contains(low) || low == 'systemmodstamp' || low == 'lastactivitydate') {
+                continue;
+            }
+            if (PRIORITY_RELATED_FIELDS.contains(low) || dfr.isCustom()) {
+                priority.add(apiName);
+            } else if (dfr.isUpdateable() || dfr.isCalculated()) {
+                secondary.add(apiName);
+            }
+        }
+
+        List<String> chosen = new List<String>();
+        Set<String> seen = new Set<String>();
+        if (displayField != 'Id') {
+            chosen.add(displayField);
+            seen.add(displayField.toLowerCase());
+        }
+        for (String p : priority) {
+            if (chosen.size() >= 30) {
+                break;
+            }
+            if (!seen.contains(p.toLowerCase())) {
+                seen.add(p.toLowerCase());
+                chosen.add(p);
+            }
+        }
+        for (String s : secondary) {
+            if (chosen.size() >= 30) {
+                break;
+            }
+            if (!seen.contains(s.toLowerCase())) {
+                seen.add(s.toLowerCase());
+                chosen.add(s);
+            }
+        }
+        cfg.displayField = displayField;
+        cfg.summaryFields = chosen;
+        cfg.fieldLabelsByApi = labels;
+    }
+
+    private static String buildRelatedSelectClause(RelatedTargetConfig cfg, Boolean includeModstamp) {
+        List<String> cols = new List<String>{ 'Id' };
+        Set<String> seen = new Set<String>{ 'id' };
+        if (includeModstamp && cfg.hasSystemModstamp) {
+            cols.add('SystemModstamp');
+            seen.add('systemmodstamp');
+        }
+        for (String sf : cfg.summaryFields) {
+            String low = sf.toLowerCase();
+            if (!seen.contains(low)) {
+                seen.add(low);
+                cols.add(sf);
+            }
+        }
+        return 'SELECT ' + String.join(cols, ', ') + ' FROM ' + cfg.objectApiName;
+    }
+
+    private static void captureRelatedBeforeBaselines(
+        List<RelatedTargetConfig> targets,
+        Datetime windowStart,
+        Id currentUserId
+    ) {
+        for (RelatedTargetConfig cfg : targets) {
+            if (Limits.getQueries() >= Limits.getLimitQueries() - 10) {
+                break;
+            }
+            try {
+                if (cfg.wantsInsert) {
+                    String insQ = 'SELECT Id FROM ' + cfg.objectApiName +
+                        ' WHERE CreatedDate >= :windowStart AND CreatedById = :currentUserId LIMIT 200';
+                    for (SObject r : Database.query(insQ)) {
+                        cfg.preCreatedIds.add(r.Id);
+                    }
+                }
+                if (cfg.wantsUpdate) {
+                    String updQ = buildRelatedSelectClause(cfg, true) +
+                        ' WHERE LastModifiedDate >= :windowStart AND LastModifiedById = :currentUserId LIMIT 200';
+                    for (SObject r : Database.query(updQ)) {
+                        cfg.preModifiedById.put(r.Id, r);
+                    }
+                }
+                if (cfg.wantsDelete && cfg.hasIsDeleted) {
+                    String delQ = 'SELECT Id FROM ' + cfg.objectApiName +
+                        ' WHERE IsDeleted = true AND LastModifiedDate >= :windowStart AND LastModifiedById = :currentUserId LIMIT 200 ALL ROWS';
+                    for (SObject r : Database.query(delQ)) {
+                        cfg.preDeletedIds.add(r.Id);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Non-fatal if a particular SObject restricts baseline queries
+            }
+        }
+    }
+
+    private static List<Map<String, Object>> captureRelatedAfterChanges(
+        List<RelatedTargetConfig> targets,
+        Datetime windowStart,
+        Id currentUserId,
+        String primaryObjectName,
+        Set<Id> primarySucceededIds
+    ) {
+        List<Map<String, Object>> out = new List<Map<String, Object>>();
+        for (RelatedTargetConfig cfg : targets) {
+            if (Limits.getQueries() >= Limits.getLimitQueries() - 4) {
+                break;
+            }
+            Boolean isSameObj = cfg.objectApiName == primaryObjectName;
+            Set<Id> insertedIds = new Set<Id>();
+
+            try {
+                if (cfg.wantsInsert && Limits.getQueries() < Limits.getLimitQueries() - 3) {
+                    Set<Id> preCreatedIds = cfg.preCreatedIds;
+                    String insQ = buildRelatedSelectClause(cfg, false) +
+                        ' WHERE CreatedDate >= :windowStart AND CreatedById = :currentUserId AND Id NOT IN :preCreatedIds LIMIT 50';
+                    for (SObject rec : Database.query(insQ)) {
+                        if (isSameObj && primarySucceededIds.contains(rec.Id)) {
+                            continue;
+                        }
+                        insertedIds.add(rec.Id);
+                        out.add(buildRelatedRecordEntry(cfg, rec, null, 'Inserted', true));
+                    }
+                }
+                if (cfg.wantsUpdate && Limits.getQueries() < Limits.getLimitQueries() - 3) {
+                    String updQ = buildRelatedSelectClause(cfg, true) +
+                        ' WHERE LastModifiedDate >= :windowStart AND LastModifiedById = :currentUserId AND Id NOT IN :insertedIds LIMIT 50';
+                    for (SObject rec : Database.query(updQ)) {
+                        if (isSameObj && primarySucceededIds.contains(rec.Id)) {
+                            continue;
+                        }
+                        SObject preRec = cfg.preModifiedById.get(rec.Id);
+                        Boolean isModified = preRec == null;
+                        if (!isModified && cfg.hasSystemModstamp && preRec.get('SystemModstamp') != rec.get('SystemModstamp')) {
+                            isModified = true;
+                        }
+                        if (!isModified) {
+                            for (String sf : cfg.summaryFields) {
+                                if (!valuesEqual(preRec.get(sf), rec.get(sf))) {
+                                    isModified = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (isModified) {
+                            out.add(buildRelatedRecordEntry(cfg, rec, preRec, 'Updated', false));
+                        }
+                    }
+                }
+                if (cfg.wantsDelete && cfg.hasIsDeleted && Limits.getQueries() < Limits.getLimitQueries() - 3) {
+                    Set<Id> preDeletedIds = cfg.preDeletedIds;
+                    List<String> delCols = new List<String>{ 'Id' };
+                    if (cfg.displayField != 'Id') {
+                        delCols.add(cfg.displayField);
+                    }
+                    String delQ = 'SELECT ' + String.join(delCols, ', ') +
+                        ' FROM ' + cfg.objectApiName +
+                        ' WHERE IsDeleted = true AND LastModifiedDate >= :windowStart AND LastModifiedById = :currentUserId AND Id NOT IN :preDeletedIds LIMIT 50 ALL ROWS';
+                    for (SObject rec : Database.query(delQ)) {
+                        if (isSameObj && primarySucceededIds.contains(rec.Id)) {
+                            continue;
+                        }
+                        out.add(buildRelatedRecordEntry(cfg, rec, null, 'Deleted', false));
+                    }
+                }
+            } catch (Exception ignored) {
+                // Keep partial related results if one target fails to query
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> buildRelatedRecordEntry(
+        RelatedTargetConfig cfg,
+        SObject rec,
+        SObject preRec,
+        String action,
+        Boolean isNewRecord
+    ) {
+        String displayName = cfg.displayField != 'Id' && rec.get(cfg.displayField) != null
+            ? String.valueOf(rec.get(cfg.displayField))
+            : String.valueOf(rec.Id);
+
+        List<Map<String, Object>> populatedFields = new List<Map<String, Object>>();
+        List<Map<String, Object>> changedFields = new List<Map<String, Object>>();
+
+        for (String sf : cfg.summaryFields) {
+            Object val = rec.get(sf);
+            String fLabel = cfg.fieldLabelsByApi.containsKey(sf) ? cfg.fieldLabelsByApi.get(sf) : sf;
+            if (preRec != null) {
+                Object preVal = preRec.get(sf);
+                if (!valuesEqual(preVal, val)) {
+                    changedFields.add(new Map<String, Object>{
+                        'apiName' => sf,
+                        'label' => fLabel,
+                        'beforeValue' => formatValue(preVal),
+                        'afterValue' => formatValue(val)
+                    });
+                }
+            }
+            if (val != null && populatedFields.size() < 10) {
+                populatedFields.add(new Map<String, Object>{
+                    'apiName' => sf,
+                    'label' => fLabel,
+                    'value' => formatValue(val)
+                });
+            }
+        }
+
+        return new Map<String, Object>{
+            'objectApiName' => cfg.objectApiName,
+            'recordId' => String.valueOf(rec.Id),
+            'displayName' => displayName,
+            'action' => action,
+            'isNewRecord' => isNewRecord,
+            'source' => 'Cascading DML',
+            'changedFields' => changedFields,
+            'populatedFields' => populatedFields
+        };
     }
 
     private static List<Map<String, Object>> computeParentRollupDiffs(List<ParentSnapshot> parentSnapshots) {

@@ -76,6 +76,9 @@
                 <span class="type-badge">Field Changes: {summary.totalFieldChanges}</span>
                 <span class="type-badge custom">Automation Mutations: {summary.automationChanges}</span>
                 <span class="type-badge formula">Formula / Roll-Up Updates: {summary.formulaChanges}</span>
+                <template lwc:if={relatedRecordsAffectedCount}>
+                    <span class="type-badge warn">Related Records Affected: {relatedRecordsAffectedCount}</span>
+                </template>
             </div>
 
             <!-- Governor Limits Footprint -->
@@ -343,6 +346,107 @@
                                 </template>
                             </tbody>
                         </table>
+                    </div>
+                </template>
+
+                <!-- Cascading Related Records (Inserted / Updated / Deleted) -->
+                <template lwc:if={isLoadingRelated}>
+                    <div class="slds-m-top_small slds-box slds-box_x-small slds-is-relative" style="min-height: 3rem">
+                        <lightning-spinner
+                            alternative-text="Inspecting affected related records..."
+                            size="small"
+                        ></lightning-spinner>
+                        <span class="slds-p-left_xx-large text-muted"
+                            >Inspecting affected related records inside a fresh Savepoint rollback...</span
+                        >
+                    </div>
+                </template>
+
+                <template lwc:if={hasPendingRelatedTargets}>
+                    <div
+                        class="slds-m-top_small slds-box slds-box_x-small slds-grid slds-grid_vertical-align-center slds-grid_align-spread"
+                    >
+                        <div>
+                            <strong>Cascading DML detected on related objects</strong>
+                            <span class="text-muted slds-m-left_x-small">
+                                Run a second dry-run rollback to capture the exact affected records and field values.
+                            </span>
+                        </div>
+                        <lightning-button
+                            data-action="inspect-related-targets"
+                            variant="neutral"
+                            label={pendingRelatedTargetsLabel}
+                            onclick={handleInspectRelatedTargets}
+                        ></lightning-button>
+                    </div>
+                </template>
+
+                <template lwc:if={hasRelatedRecordsAffected}>
+                    <div class="slds-m-top_small">
+                        <strong>Affected Related Records (Simulated)</strong>
+                        <div class="table-scroll-container slds-m-top_xx-small" style="max-height: 24vh">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Action</th>
+                                        <th>Object</th>
+                                        <th>Record</th>
+                                        <th>Triggered By / Source</th>
+                                        <th>Populated / Changed Fields</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={affectedRelatedRecords} for:item="rel">
+                                        <tr key={rel.rowKey}>
+                                            <td>
+                                                <span class={rel.actionBadgeClass}>{rel.action}</span>
+                                            </td>
+                                            <td class="mono">{rel.objectApiName}</td>
+                                            <td>
+                                                <template lwc:if={rel.isClickableId}>
+                                                    <button
+                                                        type="button"
+                                                        class="id-link"
+                                                        data-id={rel.recordId}
+                                                        onclick={handleInspectRecordId}
+                                                    >
+                                                        {rel.recordLabel}
+                                                    </button>
+                                                </template>
+                                                <template lwc:else>
+                                                    <span>{rel.displayName}</span>
+                                                    <template lwc:if={rel.isNewRecord}>
+                                                        <span class="type-badge slds-m-left_xx-small"
+                                                            >Simulated New ID</span
+                                                        >
+                                                    </template>
+                                                </template>
+                                            </td>
+                                            <td>{rel.sourceText}</td>
+                                            <td>
+                                                <template lwc:if={rel.hasFieldSummaries}>
+                                                    <div class="sim-field-chips">
+                                                        <template for:each={rel.fieldSummaries} for:item="f">
+                                                            <template lwc:if={f.isChanged}>
+                                                                <span key={f.key} class="sim-field-chip changed"
+                                                                    >{f.text}</span
+                                                                >
+                                                            </template>
+                                                            <template lwc:else>
+                                                                <span key={f.key} class="sim-field-chip">{f.text}</span>
+                                                            </template>
+                                                        </template>
+                                                    </div>
+                                                </template>
+                                                <template lwc:else>
+                                                    <span class="text-muted">—</span>
+                                                </template>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 </template>
 

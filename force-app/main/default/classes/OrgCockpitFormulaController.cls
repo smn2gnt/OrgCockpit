@@ -11,8 +11,8 @@ public with sharing class OrgCockpitFormulaController {
         FormulaEval.FormulaReturnType.DATETIME,
         FormulaEval.FormulaReturnType.TIME,
         FormulaEval.FormulaReturnType.DECIMAL,
-        FormulaEval.FormulaReturnType.ID,
-        FormulaEval.FormulaReturnType.STRING
+        FormulaEval.FormulaReturnType.STRING,
+        FormulaEval.FormulaReturnType.ID
     };
 
     private static final Map<String, FormulaEval.FormulaReturnType> RETURN_TYPE_MAP = new Map<String, FormulaEval.FormulaReturnType>{
@@ -134,7 +134,9 @@ public with sharing class OrgCockpitFormulaController {
                 'objectApiName' => canonicalObjectName,
                 'returnType' => resolvedReturnType,
                 'autoDetected' => autoDetected,
-                'compileError' => String.isNotBlank(compileError) ? compileError : 'Formula compilation failed.',
+                'compileError' => String.isNotBlank(compileError)
+                    ? sanitizeFormulaError(compileError)
+                    : 'Formula compilation failed.',
                 'durationMs' => System.currentTimeMillis() - startedMs
             });
         }
@@ -171,9 +173,9 @@ public with sharing class OrgCockpitFormulaController {
             });
         }
 
-        // Build selective SELECT list
+        // Build selective SELECT list (expanding transitive formula dependencies)
         String displayField = findDisplayField(fieldsMap);
-        List<String> selectFields = buildSelectFields(displayField, referencedFields);
+        List<String> selectFields = expandSelectFieldsForFormulas(sObjType, fieldsMap, displayField, referencedFields);
         String selectClause = 'SELECT ' + String.join(selectFields, ', ') + ' FROM ' + canonicalObjectName;
 
         List<SObject> queriedRecords = new List<SObject>();
@@ -294,7 +296,7 @@ public with sharing class OrgCockpitFormulaController {
                 }
             } catch (Exception ex) {
                 errorCount++;
-                evalErr = ex.getMessage();
+                evalErr = sanitizeFormulaError(ex.getMessage());
             }
 
             String displayName = displayField != 'Id' && rec.get(displayField) != null
@@ -404,24 +406,217 @@ public with sharing class OrgCockpitFormulaController {
         return 'Id';
     }
 
-    private static List<String> buildSelectFields(String displayField, List<String> referencedFields) {
+    private static List<String> expandSelectFieldsForFormulas(
+        Schema.SObjectType rootType,
+        Map<String, Schema.SObjectField> rootFieldsMap,
+        String displayField,
+        List<String> referencedFields
+    ) {
         List<String> cols = new List<String>();
         Set<String> seen = new Set<String>();
-        for (String f : new List<String>{ 'Id', displayField }) {
-            String low = f.toLowerCase();
-            if (!seen.contains(low)) {
-                seen.add(low);
-                cols.add(f);
-            }
-        }
+        addSelectColumn(cols, seen, 'Id');
+        addSelectColumn(cols, seen, displayField);
         for (String rf : referencedFields) {
-            String low = rf.toLowerCase();
-            if (!seen.contains(low)) {
-                seen.add(low);
-                cols.add(rf);
+            addSelectColumn(cols, seen, rf);
+        }
+
+        Map<Schema.SObjectType, Map<String, Schema.SObjectField>> fieldsCache = new Map<Schema.SObjectType, Map<String, Schema.SObjectField>>();
+        Map<Schema.SObjectType, Map<String, Schema.DescribeFieldResult>> relCache = new Map<Schema.SObjectType, Map<String, Schema.DescribeFieldResult>>();
+        fieldsCache.put(rootType, rootFieldsMap);
+
+        List<String> queue = new List<String>(referencedFields);
+        List<Integer> depths = new List<Integer>();
+        for (Integer i = 0; i < queue.size(); i++) {
+            depths.add(0);
+        }
+        Set<String> inspectedPaths = new Set<String>();
+        Boolean addedFallbackScalars = false;
+
+        Integer cursor = 0;
+        while (cursor < queue.size() && cols.size() < 120) {
+            String fieldPath = queue[cursor];
+            Integer depth = depths[cursor];
+            cursor++;
+            if (String.isBlank(fieldPath) || depth >= 5) {
+                continue;
+            }
+            String lowPath = fieldPath.toLowerCase();
+            if (inspectedPaths.contains(lowPath)) {
+                continue;
+            }
+            inspectedPaths.add(lowPath);
+
+            List<String> parts = fieldPath.split('\\.');
+            Schema.SObjectType currType = rootType;
+            String prefix = '';
+            Boolean validPath = true;
+
+            for (Integer i = 0; i < parts.size() - 1; i++) {
+                String relSeg = parts[i];
+                Map<String, Schema.DescribeFieldResult> rMap = getRelationshipMap(currType, fieldsCache, relCache);
+                Schema.DescribeFieldResult relDfr = rMap.get(relSeg.toLowerCase());
+                if (relDfr == null || relDfr.getReferenceTo().isEmpty()) {
+                    validPath = false;
+                    break;
+                }
+                if (relDfr.getReferenceTo().size() > 1) {
+                    // Polymorphic lookup (e.g. Owner/WhatId) - skip sub-formula expansion
+                    validPath = false;
+                    break;
+                }
+                currType = relDfr.getReferenceTo()[0];
+                prefix = String.isBlank(prefix) ? relDfr.getRelationshipName() : (prefix + '.' + relDfr.getRelationshipName());
+            }
+
+            if (!validPath || currType == null) {
+                continue;
+            }
+
+            Map<String, Schema.SObjectField> targetFields = getFieldsMap(currType, fieldsCache);
+            String leafName = parts[parts.size() - 1];
+            Schema.SObjectField leafToken = targetFields.get(leafName);
+            if (leafToken == null) {
+                continue;
+            }
+            Schema.DescribeFieldResult leafDfr = leafToken.getDescribe();
+            if (!leafDfr.isCalculated() || String.isBlank(leafDfr.getCalculatedFormula())) {
+                continue;
+            }
+
+            try {
+                FormulaEval.FormulaReturnType subRt = mapDisplayTypeToFormulaReturnType(leafDfr.getType());
+                FormulaEval.FormulaInstance subInst = buildInstance(
+                    currType,
+                    leafDfr.getCalculatedFormula(),
+                    subRt,
+                    false,
+                    true
+                );
+                Set<String> subRefs = subInst.getReferencedFields();
+                if (subRefs != null) {
+                    for (String sr : subRefs) {
+                        String fullSubPath = String.isBlank(prefix) ? sr : (prefix + '.' + sr);
+                        if (cols.size() >= 120) {
+                            break;
+                        }
+                        addSelectColumn(cols, seen, fullSubPath);
+                        if (!inspectedPaths.contains(fullSubPath.toLowerCase())) {
+                            queue.add(fullSubPath);
+                            depths.add(depth + 1);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                if (String.isBlank(prefix) && !addedFallbackScalars) {
+                    addedFallbackScalars = true;
+                    appendAccessibleScalarFields(rootFieldsMap, cols, seen, 120);
+                }
             }
         }
         return cols;
+    }
+
+    private static void addSelectColumn(List<String> cols, Set<String> seen, String fieldPath) {
+        if (String.isBlank(fieldPath)) {
+            return;
+        }
+        String low = fieldPath.toLowerCase();
+        if (!seen.contains(low)) {
+            seen.add(low);
+            cols.add(fieldPath);
+        }
+    }
+
+    private static Map<String, Schema.SObjectField> getFieldsMap(
+        Schema.SObjectType sType,
+        Map<Schema.SObjectType, Map<String, Schema.SObjectField>> fieldsCache
+    ) {
+        if (!fieldsCache.containsKey(sType)) {
+            fieldsCache.put(sType, sType.getDescribe().fields.getMap());
+        }
+        return fieldsCache.get(sType);
+    }
+
+    private static Map<String, Schema.DescribeFieldResult> getRelationshipMap(
+        Schema.SObjectType sType,
+        Map<Schema.SObjectType, Map<String, Schema.SObjectField>> fieldsCache,
+        Map<Schema.SObjectType, Map<String, Schema.DescribeFieldResult>> relCache
+    ) {
+        if (!relCache.containsKey(sType)) {
+            Map<String, Schema.DescribeFieldResult> byRel = new Map<String, Schema.DescribeFieldResult>();
+            for (Schema.SObjectField sof : getFieldsMap(sType, fieldsCache).values()) {
+                Schema.DescribeFieldResult dfr = sof.getDescribe();
+                if (String.isNotBlank(dfr.getRelationshipName())) {
+                    byRel.put(dfr.getRelationshipName().toLowerCase(), dfr);
+                }
+            }
+            relCache.put(sType, byRel);
+        }
+        return relCache.get(sType);
+    }
+
+    private static void appendAccessibleScalarFields(
+        Map<String, Schema.SObjectField> fieldsMap,
+        List<String> cols,
+        Set<String> seen,
+        Integer maxCols
+    ) {
+        for (Schema.SObjectField sof : fieldsMap.values()) {
+            if (cols.size() >= maxCols) {
+                break;
+            }
+            Schema.DescribeFieldResult dfr = sof.getDescribe();
+            if (!dfr.isAccessible()) {
+                continue;
+            }
+            Schema.DisplayType dt = dfr.getType();
+            if (dt == Schema.DisplayType.BASE64 || dt == Schema.DisplayType.ADDRESS || dt == Schema.DisplayType.LOCATION) {
+                continue;
+            }
+            addSelectColumn(cols, seen, dfr.getName());
+        }
+    }
+
+    private static FormulaEval.FormulaReturnType mapDisplayTypeToFormulaReturnType(Schema.DisplayType dt) {
+        if (dt == Schema.DisplayType.BOOLEAN) {
+            return FormulaEval.FormulaReturnType.BOOLEAN;
+        }
+        if (dt == Schema.DisplayType.DATE) {
+            return FormulaEval.FormulaReturnType.DATE;
+        }
+        if (dt == Schema.DisplayType.DATETIME) {
+            return FormulaEval.FormulaReturnType.DATETIME;
+        }
+        if (dt == Schema.DisplayType.TIME) {
+            return FormulaEval.FormulaReturnType.TIME;
+        }
+        if (
+            dt == Schema.DisplayType.DOUBLE ||
+            dt == Schema.DisplayType.CURRENCY ||
+            dt == Schema.DisplayType.PERCENT ||
+            dt == Schema.DisplayType.INTEGER
+        ) {
+            return FormulaEval.FormulaReturnType.DECIMAL;
+        }
+        if (dt == Schema.DisplayType.ID) {
+            return FormulaEval.FormulaReturnType.ID;
+        }
+        return FormulaEval.FormulaReturnType.STRING;
+    }
+
+    @TestVisible
+    private static String sanitizeFormulaError(String rawMsg) {
+        if (String.isBlank(rawMsg)) {
+            return '';
+        }
+        String cleaned = rawMsg.replaceAll('(?is)<a\\b[^>]*>.*?</a>', '');
+        cleaned = cleaned.replaceAll('<[^>]+>', ' ');
+        cleaned = cleaned.replace('&amp;', '&')
+            .replace('&lt;', '<')
+            .replace('&gt;', '>')
+            .replace('&quot;', '"')
+            .replace('&#39;', '\'');
+        return cleaned.replaceAll('\\s+', ' ').trim();
     }
 
     private static void applyFieldOverrides(

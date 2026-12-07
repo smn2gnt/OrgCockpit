@@ -68,6 +68,48 @@ describe('simulationLogAnalyzer', () => {
             sourceName: 'Set_High_Priority',
             value: 'High'
         });
+        expect(analysis.relatedDmlTargets).toEqual([
+            expect.objectContaining({ objectApiName: 'Contact', operations: ['Update'], totalRows: 3 })
+        ]);
+    });
+
+    it('extracts logRelatedRecords from triggers on related objects and cross-object WF_FIELD_UPDATE', () => {
+        const logWithRelated = [
+            '66.0 APEX_CODE,FINEST;WORKFLOW,FINER',
+            '10:00:00.001 (1000000)|USER_DEBUG|[1]|INFO|ORGCOCKPIT_SIM_BEGIN:SIM_REL',
+            '10:00:00.002 (2000000)|DML_BEGIN|[10]|Op:Insert|Type:Task|Rows:1',
+            '10:00:00.003 (3000000)|CODE_UNIT_STARTED|[EXTERNAL]|01q000000000002|TaskTrigger on Task trigger event BeforeInsert for [00T000000000001]',
+            '10:00:00.004 (4000000)|CODE_UNIT_FINISHED|TaskTrigger on Task trigger event BeforeInsert for [00T000000000001]',
+            '10:00:00.005 (5000000)|DML_END|[10]',
+            '10:00:00.006 (6000000)|WF_FIELD_UPDATE|[Opportunity: 006000000000001]|Field:StageName|Value:Closed Won|Id:04Y000000000002|Name:Sync_Opp_Stage',
+            '10:00:00.007 (7000000)|USER_DEBUG|[20]|INFO|ORGCOCKPIT_SIM_END:SIM_REL'
+        ].join('\n');
+
+        const analysis = analyzeSimulationLog(logWithRelated, {
+            txId: 'SIM_REL',
+            objectApiName: 'Account'
+        });
+
+        expect(analysis.relatedDmlTargets).toEqual([
+            expect.objectContaining({ objectApiName: 'Task', operations: ['Insert'], totalRows: 1 })
+        ]);
+        expect(analysis.logRelatedRecords).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    objectApiName: 'Task',
+                    recordId: '00T000000000001',
+                    action: 'Inserted'
+                }),
+                expect.objectContaining({
+                    objectApiName: 'Opportunity',
+                    recordId: '006000000000001',
+                    action: 'Updated',
+                    changedFields: expect.arrayContaining([
+                        expect.objectContaining({ apiName: 'StageName', afterValue: 'Closed Won' })
+                    ])
+                })
+            ])
+        );
     });
 
     it('returns empty analysis for blank log', () => {

@@ -304,6 +304,27 @@
     padding: 0;
 }
 
+.sim-field-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.sim-field-chip {
+    display: inline-block;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    background: var(--sfdt-surface-alt, #f1f5f9);
+    border: 1px solid var(--sfdt-border, #e2e8f0);
+    color: var(--sfdt-text, #1e293b);
+}
+
+.sim-field-chip.changed {
+    background: var(--sfdt-warn-bg, rgba(245, 158, 11, 0.14));
+    border-color: var(--sfdt-warn-border, rgba(245, 158, 11, 0.4));
+}
+
 .empty-state {
     text-align: center;
     padding: 1.5rem 1rem;

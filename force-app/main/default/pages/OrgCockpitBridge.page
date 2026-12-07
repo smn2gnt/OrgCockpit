@@ -296,10 +296,15 @@
 
                         var started = Date.now();
                         var resp;
+                        var serverDate = null;
                         var durationMs = 0;
                         var rawText = '';
                         try {
                             resp = await fetch(path, fetchOpts);
+                            serverDate =
+                                resp && resp.headers && typeof resp.headers.get === 'function'
+                                    ? resp.headers.get('Date')
+                                    : null;
                             durationMs = Date.now() - started;
                             rawText = await resp.text();
                         } catch (fetchErr) {
@@ -380,6 +385,7 @@
                                 status: resp.status,
                                 data: parsed,
                                 durationMs: durationMs,
+                                serverDate: serverDate,
                                 error: errMsg
                             };
                         }
@@ -389,6 +395,7 @@
                             status: resp.status,
                             data: parsed,
                             durationMs: durationMs,
+                            serverDate: serverDate,
                             error: null
                         };
                     }
@@ -779,6 +786,7 @@
                                     {
                                         body: res.data,
                                         durationMs: res.durationMs,
+                                        serverDate: res.serverDate || null,
                                         aborted: Boolean(res.aborted)
                                     },
                                     res.error

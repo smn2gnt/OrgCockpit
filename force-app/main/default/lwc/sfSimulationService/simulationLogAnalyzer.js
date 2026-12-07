@@ -43,13 +43,20 @@ function extractTriggerInfo(detail) {
     const str = String(detail || '').trim();
     const parts = str.split('|');
     const last = parts[parts.length - 1] || str;
-    const m = /^([^\s]+)\s+on\s+([^\s]+)\s+trigger\s+event\s+([^\s]+)/i.exec(last);
+    const m = /^([^\s]+)\s+on\s+([^\s]+)\s+trigger\s+event\s+([^\s]+)(?:\s+for\s+\[([^\]]+)\])?/i.exec(last);
     if (m) {
+        const rawIds = m[4]
+            ? m[4]
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter((s) => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(s))
+            : [];
         return {
             isTrigger: true,
             name: m[1],
             sobjectType: m[2],
-            triggerEvent: m[3]
+            triggerEvent: m[3],
+            recordIds: rawIds
         };
     }
     if (last.toLowerCase().includes('trigger event')) {
@@ -57,10 +64,11 @@ function extractTriggerInfo(detail) {
             isTrigger: true,
             name: last,
             sobjectType: '',
-            triggerEvent: ''
+            triggerEvent: '',
+            recordIds: []
         };
     }
-    return { isTrigger: false, name: last };
+    return { isTrigger: false, name: last, recordIds: [] };
 }
 
 function addFieldAttribution(map, fieldName, entry) {
@@ -100,6 +108,8 @@ export function analyzeSimulationLog(rawLogBody, { txId = '', objectApiName = ''
         debugLines: [],
         exceptions: [],
         fieldAttributions: new Map(),
+        logRelatedRecords: [],
+        relatedDmlTargets: [],
         summary: {
             triggersCount: 0,
             flowsCount: 0,
@@ -151,6 +161,8 @@ export function analyzeSimulationLog(rawLogBody, { txId = '', objectApiName = ''
     const debugLines = [];
     const exceptions = [];
     const fieldAttributions = new Map();
+    const logRelatedRecords = [];
+    const seenLogRelKeys = new Set();
 
     const triggerStack = [];
     const flowStack = [];
@@ -193,6 +205,38 @@ export function analyzeSimulationLog(rawLogBody, { txId = '', objectApiName = ''
                     type: 'Trigger',
                     name: `${trig.name}${trig.triggerEvent ? ' (' + trig.triggerEvent + ')' : ''}`
                 });
+                if (
+                    trig.recordIds &&
+                    trig.recordIds.length > 0 &&
+                    trig.sobjectType &&
+                    (!targetObjLower || trig.sobjectType.toLowerCase() !== targetObjLower)
+                ) {
+                    const act = String(trig.triggerEvent || '')
+                        .toLowerCase()
+                        .includes('insert')
+                        ? 'Inserted'
+                        : String(trig.triggerEvent || '')
+                                .toLowerCase()
+                                .includes('delete')
+                          ? 'Deleted'
+                          : 'Updated';
+                    trig.recordIds.slice(0, 50).forEach((rid) => {
+                        const key = `${rid}:${act}`;
+                        if (!seenLogRelKeys.has(key)) {
+                            seenLogRelKeys.add(key);
+                            logRelatedRecords.push({
+                                objectApiName: trig.sobjectType,
+                                recordId: rid,
+                                displayName: rid,
+                                action: act,
+                                isNewRecord: act === 'Inserted',
+                                source: `${trig.name} (${trig.triggerEvent || 'Trigger'})`,
+                                changedFields: [],
+                                populatedFields: []
+                            });
+                        }
+                    });
+                }
             } else {
                 codeUnitStack.push({ type: 'Apex', name: trig.name || 'Apex Code' });
             }
@@ -340,6 +384,27 @@ export function analyzeSimulationLog(rawLogBody, { txId = '', objectApiName = ''
                     lineNumber
                 });
             }
+            const wfObjMatch = /^\[([^:\]]+):\s*([a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?)\]/.exec((parts[0] || '').trim());
+            if (wfObjMatch && (!targetObjLower || wfObjMatch[1].trim().toLowerCase() !== targetObjLower)) {
+                const wfObj = wfObjMatch[1].trim();
+                const wfId = wfObjMatch[2].trim();
+                const key = `${wfId}:Updated`;
+                if (!seenLogRelKeys.has(key)) {
+                    seenLogRelKeys.add(key);
+                    logRelatedRecords.push({
+                        objectApiName: wfObj,
+                        recordId: wfId,
+                        displayName: wfId,
+                        action: 'Updated',
+                        isNewRecord: false,
+                        source: `Workflow: ${ruleName}`,
+                        changedFields: fieldName
+                            ? [{ apiName: fieldName, label: fieldName, beforeValue: null, afterValue: newVal }]
+                            : [],
+                        populatedFields: []
+                    });
+                }
+            }
         } else if (eventType === 'VARIABLE_ASSIGNMENT') {
             // Format: VARIABLE_ASSIGNMENT|[line]|varName|val|heap
             const varName = (parts[1] || '').trim();
@@ -452,6 +517,35 @@ export function analyzeSimulationLog(rawLogBody, { txId = '', objectApiName = ''
     const validationFailCount = validationRules.filter((v) => !v.passed).length;
     const otherObjectDmlCount = cascadingDml.filter((d) => d.isOtherObject).length;
 
+    // Build deduplicated relatedDmlTargets from cascadingDml
+    const sameObjDmlCount = cascadingDml.filter(
+        (d) => !d.isOtherObject && d.sobjectType && d.sobjectType.toLowerCase() === targetObjLower
+    ).length;
+    const targetsByObj = new Map();
+    cascadingDml.forEach((d) => {
+        if (!d.sobjectType || d.sobjectType === '(unknown)') return;
+        const include = d.isOtherObject || (d.sobjectType.toLowerCase() === targetObjLower && sameObjDmlCount > 1);
+        if (!include) return;
+        const key = d.sobjectType.toLowerCase();
+        if (!targetsByObj.has(key)) {
+            targetsByObj.set(key, {
+                objectApiName: d.sobjectType,
+                operations: [],
+                totalRows: 0,
+                triggeredBy: []
+            });
+        }
+        const t = targetsByObj.get(key);
+        if (d.op && !t.operations.includes(d.op)) {
+            t.operations.push(d.op);
+        }
+        t.totalRows += Number(d.rows || 0);
+        if (d.triggeredBy && !t.triggeredBy.includes(d.triggeredBy)) {
+            t.triggeredBy.push(d.triggeredBy);
+        }
+    });
+    const relatedDmlTargets = Array.from(targetsByObj.values()).slice(0, 6);
+
     return {
         hasLog: true,
         matchedTxId,
@@ -465,6 +559,8 @@ export function analyzeSimulationLog(rawLogBody, { txId = '', objectApiName = ''
         debugLines,
         exceptions,
         fieldAttributions,
+        logRelatedRecords,
+        relatedDmlTargets,
         summary: {
             triggersCount,
             flowsCount,

@@ -413,11 +413,14 @@
                     captured-log={simulationCapturedLog}
                     log-capture-warning={simulationLogWarning}
                     is-loading={isSimulatingRecord}
+                    is-loading-related={isLoadingRelatedSim}
+                    pending-related-targets={simulationPendingRelatedTargets}
                     error-message={simulationError}
                     show-proceed-button="true"
                     proceed-label="Apply &amp; Save Changes"
                     proceed-disabled={isSaveRecordDisabled}
                     onproceed={handleSaveInlineEdits}
+                    oninspectrelated={handleInspectRelatedFromSim}
                     onopenlog={handleOpenCapturedLog}
                     onclose={handleCloseSimulation}
                 ></c-sf-simulation-drawer>

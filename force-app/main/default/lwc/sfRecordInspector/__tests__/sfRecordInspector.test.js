@@ -1,6 +1,9 @@
 import { createElement } from 'lwc';
 import { RefreshEventName } from 'lightning/refresh';
+import { updateRecord } from 'lightning/uiRecordApi';
 import SfRecordInspector from 'c/sfRecordInspector';
+
+const SHOW_TOAST_EVENT = 'lightning__showtoast';
 
 async function flushPromises(ticks = 6) {
     for (let i = 0; i < ticks; i++) {
@@ -467,5 +470,133 @@ describe('c-sf-record-inspector', () => {
         const playground = el.shadowRoot.querySelector('c-sf-formula-playground');
         expect(playground).not.toBeNull();
         expect(playground.shadowRoot.textContent).toContain('Acme Simulated (Tech)');
+    });
+
+    it('surfaces HTTP 4xx REST validation errors directly without falling back to updateRecord', async () => {
+        updateRecord.mockClear();
+        const restErr = new Error(
+            'FIELD_CUSTOM_VALIDATION_EXCEPTION: Tracking Number is required when Status is set to Shipped. [Fields: Tracking_Number__c]'
+        );
+        restErr.status = 400;
+
+        const restRequestFn = jest.fn(async (path, method = 'GET') => {
+            if (method === 'PATCH') {
+                throw restErr;
+            }
+            return {
+                body: {
+                    Id: '0015g00000ABCDEAA5',
+                    Name: 'Acme Corp',
+                    Industry: 'Tech',
+                    Active__c: true
+                }
+            };
+        });
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(ACCOUNT_DESCRIBE);
+        el.restRequestFn = restRequestFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const toastHandler = jest.fn();
+        el.addEventListener(SHOW_TOAST_EVENT, toastHandler);
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+            b.textContent.includes('Inline Edit')
+        );
+        editBtn.click();
+        await flushPromises();
+
+        const nameInput = el.shadowRoot.querySelector('input.inline-input[data-field="Name"]');
+        nameInput.value = 'Invalid Update';
+        nameInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const saveBtn = Array.from(el.shadowRoot.querySelectorAll('lightning-button')).find(
+            (b) => b.label === 'Save Changes'
+        );
+        saveBtn.click();
+        await flushPromises(8);
+
+        expect(updateRecord).not.toHaveBeenCalled();
+        expect(toastHandler).toHaveBeenCalledTimes(1);
+        const toastDetail = toastHandler.mock.calls[0][0].detail;
+        expect(toastDetail.variant).toBe('error');
+        expect(toastDetail.message).toContain('Tracking Number is required when Status is set to Shipped.');
+        expect(toastDetail.message).not.toContain('[object Object]');
+    });
+
+    it('extracts fieldErrors from LDS updateRecord fallback errors without [object Object]', async () => {
+        updateRecord.mockRejectedValueOnce({
+            status: 400,
+            body: {
+                message: 'An error occurred while trying to update the record.',
+                output: {
+                    fieldErrors: {
+                        Tracking_Number__c: [{ message: 'Tracking Number is required when Status is set to Shipped.' }]
+                    },
+                    errors: []
+                }
+            }
+        });
+
+        const restRequestFn = jest.fn(async (path, method = 'GET') => {
+            if (method === 'PATCH') {
+                const transportErr = new Error('');
+                transportErr.status = 503;
+                throw transportErr;
+            }
+            return {
+                body: {
+                    Id: '0015g00000ABCDEAA5',
+                    Name: 'Acme Corp',
+                    Industry: 'Tech',
+                    Active__c: true
+                }
+            };
+        });
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(ACCOUNT_DESCRIBE);
+        el.restRequestFn = restRequestFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const toastHandler = jest.fn();
+        el.addEventListener(SHOW_TOAST_EVENT, toastHandler);
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+            b.textContent.includes('Inline Edit')
+        );
+        editBtn.click();
+        await flushPromises();
+
+        const nameInput = el.shadowRoot.querySelector('input.inline-input[data-field="Name"]');
+        nameInput.value = 'Fallback Update';
+        nameInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const saveBtn = Array.from(el.shadowRoot.querySelectorAll('lightning-button')).find(
+            (b) => b.label === 'Save Changes'
+        );
+        saveBtn.click();
+        await flushPromises(8);
+
+        expect(updateRecord).toHaveBeenCalledTimes(1);
+        expect(toastHandler).toHaveBeenCalledTimes(1);
+        const toastDetail = toastHandler.mock.calls[0][0].detail;
+        expect(toastDetail.message).toContain('Tracking Number is required when Status is set to Shipped.');
+        expect(toastDetail.message).not.toContain('[object Object]');
     });
 });

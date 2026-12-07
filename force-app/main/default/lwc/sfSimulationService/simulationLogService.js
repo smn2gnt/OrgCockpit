@@ -1,5 +1,9 @@
 import { to18CharId } from 'c/orgCockpitService';
-import { enrichSimulationDiffsWithLogAttribution, parseSimulationResponse } from './simulationHelper';
+import {
+    enrichSimulationDiffsWithLogAttribution,
+    mergeRelatedRecords,
+    parseSimulationResponse
+} from './simulationHelper';
 import { analyzeSimulationLog } from './simulationLogAnalyzer';
 
 const SIM_DEBUG_LEVEL_NAME = 'OrgCockpit_Sim_Debug';
@@ -57,42 +61,87 @@ async function resolveOrCreateSimDebugLevelId(restRequestFn) {
     return anyRecs[0] ? anyRecs[0].Id : '';
 }
 
+function resolveServerNowMs(respOrErr, fallbackMs = Date.now()) {
+    const raw = respOrErr && respOrErr.serverDate;
+    if (raw) {
+        const parsed = Date.parse(raw);
+        if (Number.isFinite(parsed)) {
+            return parsed;
+        }
+    }
+    return fallbackMs;
+}
+
+function toApexIsoNoMs(ms) {
+    return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 async function ensureTemporaryTraceFlag(restRequestFn, userId) {
     const id18 = to18CharId(userId);
-    if (!id18) return { createdTraceFlagId: '', warning: '' };
+    if (!id18) return { createdTraceFlagId: '', warning: '', serverNowMs: Date.now() };
 
-    const now = new Date();
-    const nowIso = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const tfQuery =
-        `SELECT Id, ExpirationDate FROM TraceFlag WHERE TracedEntityId = '${escapeSoql(id18)}' ` +
-        `AND LogType = 'USER_DEBUG' AND (StartDate = NULL OR StartDate <= ${nowIso}) ` +
-        `AND ExpirationDate > ${nowIso} ORDER BY ExpirationDate DESC LIMIT 1`;
+        `SELECT Id, StartDate, ExpirationDate FROM TraceFlag WHERE TracedEntityId = '${escapeSoql(id18)}' ` +
+        `AND LogType = 'USER_DEBUG' ORDER BY ExpirationDate DESC LIMIT 5`;
 
     const existingRes = await restRequestFn(`/tooling/query/?q=${encodeURIComponent(tfQuery)}`);
+    let serverNowMs = resolveServerNowMs(existingRes, Date.now());
     const existing = extractRecords(existingRes);
-    if (existing.length > 0 && existing[0].Id) {
-        return { createdTraceFlagId: '', warning: '' };
+    const activeExisting = existing.find((rec) => {
+        if (!rec || !rec.Id) return false;
+        if (rec.ExpirationDate) {
+            const expMs = Date.parse(rec.ExpirationDate);
+            if (!Number.isFinite(expMs) || expMs <= serverNowMs + 15000) return false;
+        }
+        if (rec.StartDate) {
+            const startMs = Date.parse(rec.StartDate);
+            if (Number.isFinite(startMs) && startMs > serverNowMs + 5000) return false;
+        }
+        return true;
+    });
+    if (activeExisting) {
+        return { createdTraceFlagId: '', warning: '', serverNowMs };
     }
 
     const debugLevelId = await resolveOrCreateSimDebugLevelId(restRequestFn);
     if (!debugLevelId) {
         return {
             createdTraceFlagId: '',
-            warning: 'No DebugLevel available; ran Savepoint simulation without debug log capture.'
+            warning: 'No DebugLevel available; ran Savepoint simulation without debug log capture.',
+            serverNowMs
         };
     }
 
-    const exp = new Date(now.getTime() + 5 * 60 * 1000);
-    const created = await restRequestFn('/tooling/sobjects/TraceFlag', 'POST', {
-        TracedEntityId: id18,
-        LogType: 'USER_DEBUG',
-        DebugLevelId: debugLevelId,
-        StartDate: nowIso,
-        ExpirationDate: exp.toISOString()
-    });
+    const createForBaseTime = async (baseMs) => {
+        const startIso = toApexIsoNoMs(baseMs);
+        const expIso = new Date(baseMs + 15 * 60 * 1000).toISOString();
+        return restRequestFn('/tooling/sobjects/TraceFlag', 'POST', {
+            TracedEntityId: id18,
+            LogType: 'USER_DEBUG',
+            DebugLevelId: debugLevelId,
+            StartDate: startIso,
+            ExpirationDate: expIso
+        });
+    };
+
+    let created;
+    try {
+        created = await createForBaseTime(serverNowMs);
+    } catch (postErr) {
+        const msg = (postErr && postErr.message) || String(postErr);
+        const retryMs = resolveServerNowMs(postErr, NaN);
+        if (msg.includes('ExpirationDate') && Number.isFinite(retryMs)) {
+            serverNowMs = retryMs;
+            created = await createForBaseTime(serverNowMs);
+        } else {
+            throw postErr;
+        }
+    }
+
     return {
         createdTraceFlagId: (created && created.body && created.body.id) || '',
-        warning: ''
+        warning: '',
+        serverNowMs: resolveServerNowMs(created, serverNowMs)
     };
 }
 
@@ -100,9 +149,13 @@ async function fetchCorrelatedApexLog(restRequestFn, userId, preRunIso, txId) {
     const id18 = to18CharId(userId);
     if (!id18) return null;
 
-    const query =
+    const filteredQuery =
         `SELECT Id, StartTime, Operation, Status, LogLength, DurationMilliseconds ` +
         `FROM ApexLog WHERE LogUserId = '${escapeSoql(id18)}' AND StartTime >= ${preRunIso} ` +
+        `ORDER BY StartTime DESC LIMIT 5`;
+    const fallbackQuery =
+        `SELECT Id, StartTime, Operation, Status, LogLength, DurationMilliseconds ` +
+        `FROM ApexLog WHERE LogUserId = '${escapeSoql(id18)}' ` +
         `ORDER BY StartTime DESC LIMIT 5`;
 
     const marker = `ORGCOCKPIT_SIM_BEGIN:${txId}`;
@@ -113,6 +166,7 @@ async function fetchCorrelatedApexLog(restRequestFn, userId, preRunIso, txId) {
             // eslint-disable-next-line no-await-in-loop
             await delayMs(450);
         }
+        const query = attempt === 0 ? filteredQuery : fallbackQuery;
         // eslint-disable-next-line no-await-in-loop
         const listRes = await restRequestFn(`/tooling/query/?q=${encodeURIComponent(query)}`);
         const logs = extractRecords(listRes);
@@ -144,12 +198,53 @@ async function fetchCorrelatedApexLog(restRequestFn, userId, preRunIso, txId) {
     return null;
 }
 
+export async function inspectRelatedRecordsInDryRun({
+    simulateDmlFn,
+    requestPayload = {},
+    relatedDmlTargets = [],
+    simulationResult = null,
+    logAnalysis = null
+} = {}) {
+    if (typeof simulateDmlFn !== 'function' || !Array.isArray(relatedDmlTargets) || relatedDmlTargets.length === 0) {
+        return simulationResult;
+    }
+    const targets = relatedDmlTargets.slice(0, 6).map((t) => ({
+        objectApiName: t.objectApiName,
+        operations: Array.isArray(t.operations) ? t.operations : []
+    }));
+    const pass2Raw = await simulateDmlFn({
+        requestJson: JSON.stringify({
+            ...requestPayload,
+            relatedDmlTargets: targets
+        })
+    });
+    const pass2Parsed = parseSimulationResponse(pass2Raw);
+    const primaryIds = (simulationResult?.rows || []).map((r) => r.recordId).filter(Boolean);
+    const mergedRelated = mergeRelatedRecords(
+        simulationResult?.affectedRelatedRecords || [],
+        pass2Parsed?.affectedRelatedRecords || [],
+        logAnalysis,
+        primaryIds
+    );
+    const base = simulationResult || pass2Parsed;
+    return {
+        ...base,
+        affectedRelatedRecords: mergedRelated,
+        summary: {
+            ...(base.summary || {}),
+            relatedRecordsAffected: mergedRelated.length
+        }
+    };
+}
+
 export async function runSimulatedTransactionWithLog({
     simulateDmlFn,
     restRequestFn = null,
     userId = '',
     requestPayload = {},
-    captureLog = true
+    captureLog = true,
+    isProduction = false,
+    autoInspectRelated = true
 } = {}) {
     if (typeof simulateDmlFn !== 'function') {
         throw new Error('simulateDmlFn is required.');
@@ -167,27 +262,33 @@ export async function runSimulatedTransactionWithLog({
     const shouldCaptureLog = Boolean(captureLog && typeof restRequestFn === 'function' && to18CharId(userId));
     let createdTraceFlagId = '';
     let logCaptureWarning = '';
-    let preRunIso = new Date(Date.now() - 5000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    let serverNowMs = Date.now();
+    let preRunIso = toApexIsoNoMs(serverNowMs - 30000);
 
     if (shouldCaptureLog) {
         try {
             const tfInfo = await ensureTemporaryTraceFlag(restRequestFn, userId);
             createdTraceFlagId = tfInfo.createdTraceFlagId || '';
+            if (Number.isFinite(tfInfo.serverNowMs)) {
+                serverNowMs = tfInfo.serverNowMs;
+            }
             if (tfInfo.warning) {
                 logCaptureWarning = tfInfo.warning;
             }
         } catch (err) {
+            serverNowMs = resolveServerNowMs(err, serverNowMs);
             logCaptureWarning =
                 'Could not enable temporary TraceFlag (' +
                 ((err && err.message) || String(err)) +
                 '); ran Savepoint simulation without log analysis.';
         }
-        preRunIso = new Date(Date.now() - 5000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        preRunIso = toApexIsoNoMs(serverNowMs - 30000);
     }
 
     let simulationResult;
     let logAnalysis = null;
     let capturedLog = null;
+    let pendingRelatedTargets = [];
 
     try {
         const rawSim = await simulateDmlFn({ requestJson: JSON.stringify(payloadWithTx) });
@@ -222,10 +323,48 @@ export async function runSimulatedTransactionWithLog({
         }
     }
 
+    const primaryIds = (simulationResult?.rows || []).map((r) => r.recordId).filter(Boolean);
+    const detectedTargets = Array.isArray(logAnalysis?.relatedDmlTargets) ? logAnalysis.relatedDmlTargets : [];
+
+    if (detectedTargets.length > 0) {
+        if (!isProduction && autoInspectRelated) {
+            try {
+                simulationResult = await inspectRelatedRecordsInDryRun({
+                    simulateDmlFn,
+                    requestPayload,
+                    relatedDmlTargets: detectedTargets,
+                    simulationResult,
+                    logAnalysis
+                });
+            } catch {
+                pendingRelatedTargets = detectedTargets;
+            }
+        } else {
+            pendingRelatedTargets = detectedTargets;
+        }
+    }
+
+    // Merge any IDs already discovered directly in the log (triggers / workflow updates)
+    const mergedWithLog = mergeRelatedRecords(
+        simulationResult?.affectedRelatedRecords || [],
+        logAnalysis?.logRelatedRecords || [],
+        logAnalysis,
+        primaryIds
+    );
+    simulationResult = {
+        ...simulationResult,
+        affectedRelatedRecords: mergedWithLog,
+        summary: {
+            ...(simulationResult?.summary || {}),
+            relatedRecordsAffected: mergedWithLog.length
+        }
+    };
+
     return {
         simulationResult,
         logAnalysis,
         capturedLog,
-        logCaptureWarning
+        logCaptureWarning,
+        pendingRelatedTargets
     };
 }

@@ -581,12 +581,15 @@
                 captured-log={importSimulationCapturedLog}
                 log-capture-warning={importSimulationLogWarning}
                 is-loading={isSimulatingImport}
+                is-loading-related={isSimulatingImportRelated}
+                pending-related-targets={importSimulationPendingRelatedTargets}
                 error-message={importSimulationError}
                 show-proceed-button="true"
                 proceed-label="Proceed with Real Import"
                 proceed-disabled={isImportRunDisabled}
                 onproceed={handleExecuteImport}
                 oninspectrecord={handleInspectRelatedId}
+                oninspectrelated={handleInspectRelatedFromSim}
                 onopenlog={handleOpenCapturedLog}
                 onclose={handleCloseImportSimulation}
             ></c-sf-simulation-drawer>

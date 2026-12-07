@@ -2283,4 +2283,77 @@ describe('c-org-cockpit-console (authorized)', () => {
         expect(logsCmp).not.toBeNull();
         expect(logsCmp.rawLogBody).toContain('EXECUTION_STARTED');
     });
+
+    it('includes searchable custom objects (__c) and in=ALL in Command Palette parameterizedSearch', async () => {
+        jest.useFakeTimers();
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises();
+
+        const searchPayloads = [];
+        setupMockBridge(element, (payload) => {
+            if (payload.path === '/sobjects/') {
+                return {
+                    body: {
+                        sobjects: [
+                            {
+                                name: 'Account',
+                                label: 'Account',
+                                keyPrefix: '001',
+                                custom: false,
+                                queryable: true,
+                                searchable: true
+                            },
+                            {
+                                name: 'Demo_Order__c',
+                                label: 'Demo Order',
+                                keyPrefix: 'a02',
+                                custom: true,
+                                queryable: true,
+                                searchable: true
+                            }
+                        ]
+                    }
+                };
+            }
+            if (payload.path === '/parameterizedSearch/') {
+                searchPayloads.push(payload.body);
+                return {
+                    body: {
+                        searchRecords: [
+                            {
+                                attributes: { type: 'Demo_Order__c' },
+                                Id: 'a02C100000BMuYgIAL',
+                                Name: 'ORD-00001'
+                            }
+                        ]
+                    }
+                };
+            }
+            return undefined;
+        });
+        await flushPromises(10);
+
+        element.shadowRoot.querySelector('button.header-global-search').click();
+        await flushPromises(10);
+
+        const palette = element.shadowRoot.querySelector('[data-tool-component="command-palette"]');
+        const input = palette.shadowRoot.querySelector('.cmd-search-input');
+        input.value = 'EXT-ORD';
+        input.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        jest.advanceTimersByTime(260);
+        await flushPromises(10);
+        jest.useRealTimers();
+
+        expect(searchPayloads).toHaveLength(1);
+        expect(searchPayloads[0].in).toBe('ALL');
+        expect(searchPayloads[0].sobjects).toEqual(
+            expect.arrayContaining([{ name: 'Demo_Order__c', fields: ['Id', 'Name'] }])
+        );
+        expect(palette.shadowRoot.textContent).toContain('ORD-00001');
+    });
 });

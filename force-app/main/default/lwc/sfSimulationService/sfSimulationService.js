@@ -4,7 +4,9 @@ export {
     enrichSimulationDiffsWithLogAttribution,
     filterDiffRows,
     formatChangeSource,
+    formatRelatedRecordSummary,
+    mergeRelatedRecords,
     parseSimulationResponse
 } from './simulationHelper';
 export { analyzeSimulationLog } from './simulationLogAnalyzer';
-export { runSimulatedTransactionWithLog } from './simulationLogService';
+export { inspectRelatedRecordsInDryRun, runSimulatedTransactionWithLog } from './simulationLogService';

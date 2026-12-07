@@ -161,6 +161,10 @@ private class OrgCockpitSimulatorControllerTest {
             'operation' => 'insert',
             'objectApiName' => 'Contact',
             'includeParentRollups' => true,
+            'relatedDmlTargets' => new List<Object>{
+                new Map<String, Object>{ 'objectApiName' => 'Account', 'operations' => new List<Object>{ 'Update' } },
+                new Map<String, Object>{ 'objectApiName' => 'Task', 'operations' => new List<Object>{ 'Insert' } }
+            },
             'records' => new List<Object>{
                 new Map<String, Object>{ 'LastName' => 'Tester', 'AccountId' => parentAcc.Id }
             }
@@ -168,6 +172,7 @@ private class OrgCockpitSimulatorControllerTest {
         String resStr = OrgCockpitSimulatorController.simulateDml(contactJson);
         Map<String, Object> res = (Map<String, Object>) JSON.deserializeUntyped(resStr);
         System.assertEquals(true, res.get('rolledBack'));
+        System.assert(res.containsKey('affectedRelatedRecords'));
         System.assertEquals(0, [SELECT COUNT() FROM Contact WHERE AccountId = :parentAcc.Id]);
 
         Boolean threwBlank = false;
@@ -212,5 +217,29 @@ private class OrgCockpitSimulatorControllerTest {
             }
         }
         System.assert(threwPerm, 'Expected AuraHandledException when OrgCockpit_Access is missing');
+    }
+
+    @IsTest
+    static void testTypedExternalIdQueryHelper() {
+        User current = [SELECT Id, Username FROM User WHERE Id = :UserInfo.getUserId() LIMIT 1];
+        List<SObject> byString = OrgCockpitSimulatorController.queryExistingByExternalId(
+            'User',
+            new List<String>{ 'Id', 'Username' },
+            User.Username,
+            new List<SObject>{ new User(Username = current.Username) }
+        );
+        System.assertEquals(1, byString.size(), 'String external/idLookup bind should execute without ANY bind error');
+        System.assertEquals(current.Id, byString[0].Id);
+
+        Account acc = new Account(Name = 'Typed ExtId Account');
+        insert acc;
+        List<SObject> byId = OrgCockpitSimulatorController.queryExistingByExternalId(
+            'Account',
+            new List<String>{ 'Id', 'Name' },
+            Account.Id,
+            new List<SObject>{ new Account(Id = acc.Id) }
+        );
+        System.assertEquals(1, byId.size());
+        System.assertEquals(acc.Id, byId[0].Id);
     }
 }

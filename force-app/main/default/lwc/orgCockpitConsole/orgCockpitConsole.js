@@ -1141,7 +1141,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     getCatalogCacheKey() {
         const orgId = (this.orgInfo && this.orgInfo.orgId) || '';
         const apiVersion = (this.orgInfo && this.orgInfo.apiVersion) || '';
-        return orgId ? `orgcockpit_sobjects_v1_${orgId}_${apiVersion || 'default'}` : '';
+        return orgId ? `orgcockpit_sobjects_v2_${orgId}_${apiVersion || 'default'}` : '';
     }
 
     applyGlobalObjectsList(list) {
@@ -1177,6 +1177,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                     keyPrefix: o.keyPrefix || '',
                     custom: o.custom === true,
                     queryable: o.queryable === true,
+                    searchable: o.searchable === true,
                     createable: o.createable === true,
                     updateable: o.updateable === true,
                     deletable: o.deletable === true
@@ -2851,6 +2852,10 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             return;
         }
 
+        if (this.allObjectsList.length === 0) {
+            await this.loadGlobalObjectsCatalog();
+        }
+
         const availableQueryables =
             this.allObjectsList.length > 0
                 ? new Set(this.allObjectsList.filter((o) => o && o.queryable).map((o) => o.name))
@@ -2860,6 +2865,32 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             sobjects = GLOBAL_SEARCH_SOBJECTS.slice(0, 5);
         }
 
+        const seenNames = new Set(sobjects.map((s) => s.name));
+        const activePrefix = this.activeRecordId ? this.activeRecordId.slice(0, 3) : '';
+        const activeObjName =
+            this.wiredObjectApiName || (activePrefix && this.keyPrefixToObjectMap[activePrefix]) || '';
+        const customSearchables = this.allObjectsList
+            .filter(
+                (o) =>
+                    o &&
+                    o.custom &&
+                    o.queryable &&
+                    o.searchable !== false &&
+                    o.name &&
+                    o.name.endsWith('__c') &&
+                    !seenNames.has(o.name)
+            )
+            .sort((a, b) => {
+                if (a.name === activeObjName && b.name !== activeObjName) return -1;
+                if (b.name === activeObjName && a.name !== activeObjName) return 1;
+                return 0;
+            })
+            .slice(0, 25);
+        customSearchables.forEach((o) => {
+            seenNames.add(o.name);
+            sobjects.push({ name: o.name, fields: ['Id', 'Name'] });
+        });
+
         const seq = ++this._paletteRecordSearchSeq;
         this.isSearchingPaletteRecords = true;
         try {
@@ -2868,6 +2899,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                 'POST',
                 {
                     q: term,
+                    in: 'ALL',
                     overallLimit: 12,
                     sobjects: sobjects.map((s) => ({ name: s.name, fields: s.fields }))
                 },
@@ -2897,7 +2929,8 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
                         id: to18CharId(r.Id) || r.Id,
                         objectName,
                         title,
-                        subtitle
+                        subtitle,
+                        searchTerm: term.toLowerCase()
                     };
                 });
             this.writeTimedCache(this._recordSearchCache, cacheKey, normalized, 50);

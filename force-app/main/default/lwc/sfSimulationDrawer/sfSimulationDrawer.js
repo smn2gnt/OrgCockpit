@@ -1,7 +1,13 @@
 import { LightningElement, api, track } from 'lwc';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import { downloadTextFile, isValidSalesforceId } from 'c/orgCockpitService';
-import { buildLimitGauges, buildSimulationDiffCsv, filterDiffRows, formatChangeSource } from 'c/sfSimulationService';
+import {
+    buildLimitGauges,
+    buildSimulationDiffCsv,
+    filterDiffRows,
+    formatChangeSource,
+    formatRelatedRecordSummary
+} from 'c/sfSimulationService';
 
 export default class SfSimulationDrawer extends LightningElement {
     @api simulationResult = null;
@@ -9,6 +15,8 @@ export default class SfSimulationDrawer extends LightningElement {
     @api capturedLog = null;
     @api logCaptureWarning = '';
     @api isLoading = false;
+    @api isLoadingRelated = false;
+    @api pendingRelatedTargets = [];
     @api errorMessage = '';
     @api title = 'Transaction Dry-Run Simulation';
     @api mode = 'single';
@@ -81,7 +89,8 @@ export default class SfSimulationDrawer extends LightningElement {
                 changedRecordCount: 0,
                 totalFieldChanges: 0,
                 automationChanges: 0,
-                formulaChanges: 0
+                formulaChanges: 0,
+                relatedRecordsAffected: 0
             }
         );
     }
@@ -113,6 +122,59 @@ export default class SfSimulationDrawer extends LightningElement {
 
     get hasExtraTelemetry() {
         return this.extraTelemetry.length > 0;
+    }
+
+    get affectedRelatedRecords() {
+        const list = Array.isArray(this.simulationResult?.affectedRelatedRecords)
+            ? this.simulationResult.affectedRelatedRecords
+            : [];
+        return list.map((rec, idx) => {
+            const action = rec.action || 'Updated';
+            let actionBadgeClass = 'type-badge warn';
+            if (action === 'Inserted') {
+                actionBadgeClass = 'type-badge good';
+            } else if (action === 'Deleted') {
+                actionBadgeClass = 'type-badge error';
+            }
+            const fieldSummaries = formatRelatedRecordSummary(rec);
+            const displayName = rec.displayName || rec.recordName || rec.recordId || '(New Record)';
+            const recordLabel =
+                rec.recordId && displayName !== rec.recordId ? `${displayName} (${rec.recordId})` : displayName;
+            return {
+                ...rec,
+                rowKey: `${rec.objectApiName || 'obj'}_${rec.recordId || idx}_${action}_${idx}`,
+                action,
+                actionBadgeClass,
+                isClickableId: !rec.isNewRecord && isValidSalesforceId(rec.recordId),
+                displayName,
+                recordLabel,
+                sourceText: rec.source || 'Cascading DML',
+                fieldSummaries,
+                hasFieldSummaries: fieldSummaries.length > 0
+            };
+        });
+    }
+
+    get relatedRecordsAffectedCount() {
+        return this.affectedRelatedRecords.length;
+    }
+
+    get hasRelatedRecordsAffected() {
+        return this.affectedRelatedRecords.length > 0;
+    }
+
+    get hasPendingRelatedTargets() {
+        return (
+            !this.isLoadingRelated && Array.isArray(this.pendingRelatedTargets) && this.pendingRelatedTargets.length > 0
+        );
+    }
+
+    get pendingRelatedTargetsLabel() {
+        if (!Array.isArray(this.pendingRelatedTargets) || this.pendingRelatedTargets.length === 0) {
+            return 'Inspect Affected Related Records';
+        }
+        const names = this.pendingRelatedTargets.map((t) => t.objectApiName).join(', ');
+        return `Inspect Affected Related Records (${names})`;
     }
 
     get parentRollupDiffs() {
@@ -409,6 +471,14 @@ export default class SfSimulationDrawer extends LightningElement {
         if (!res.ok) {
             this.dispatchEvent(new ShowToastEvent({ title: 'Download Failed', message: res.error, variant: 'error' }));
         }
+    }
+
+    handleInspectRelatedTargets() {
+        this.dispatchEvent(
+            new CustomEvent('inspectrelated', {
+                detail: { targets: this.pendingRelatedTargets }
+            })
+        );
     }
 
     handleProceed() {

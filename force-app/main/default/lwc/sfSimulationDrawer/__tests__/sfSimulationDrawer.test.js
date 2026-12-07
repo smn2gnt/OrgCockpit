@@ -143,4 +143,73 @@ describe('c-sf-simulation-drawer', () => {
         proceedBtn.click();
         expect(proceedHandler).toHaveBeenCalledTimes(1);
     });
+
+    it('renders affected related records table and dispatches inspectrelated event for pending targets', async () => {
+        const el = createElement('c-sf-simulation-drawer', { is: SfSimulationDrawer });
+        el.simulationResult = {
+            rolledBack: true,
+            operation: 'update',
+            objectApiName: 'Account',
+            summary: {
+                total: 1,
+                succeeded: 1,
+                failed: 0,
+                changedRecordCount: 1,
+                totalFieldChanges: 1,
+                automationChanges: 0,
+                formulaChanges: 0,
+                relatedRecordsAffected: 2
+            },
+            limits: {},
+            rows: [],
+            affectedRelatedRecords: [
+                {
+                    objectApiName: 'Task',
+                    recordId: '00T000000000001AAA',
+                    displayName: 'Welcome Call',
+                    action: 'Inserted',
+                    isNewRecord: true,
+                    source: 'DML (Task)',
+                    changedFields: [],
+                    populatedFields: [
+                        { apiName: 'Subject', label: 'Subject', value: 'Welcome Call' },
+                        { apiName: 'Priority', label: 'Priority', value: 'High' }
+                    ]
+                },
+                {
+                    objectApiName: 'Contact',
+                    recordId: '003000000000001AAA',
+                    displayName: 'Jane Doe',
+                    action: 'Updated',
+                    isNewRecord: false,
+                    source: 'AccountTrigger',
+                    changedFields: [{ apiName: 'Phone', label: 'Phone', beforeValue: null, afterValue: '555-0199' }],
+                    populatedFields: []
+                }
+            ]
+        };
+        el.pendingRelatedTargets = [{ objectApiName: 'Opportunity', operations: ['Update'] }];
+
+        const inspectRelatedHandler = jest.fn();
+        el.addEventListener('inspectrelated', inspectRelatedHandler);
+
+        document.body.appendChild(el);
+        await flushPromises();
+
+        expect(el.shadowRoot.textContent).toContain('Related Records Affected: 2');
+        expect(el.shadowRoot.textContent).toContain('Affected Related Records (Simulated)');
+        expect(el.shadowRoot.textContent).toContain('Welcome Call');
+        expect(el.shadowRoot.textContent).toContain('Simulated New ID');
+        expect(el.shadowRoot.textContent).toContain('Subject = Welcome Call');
+        expect(el.shadowRoot.textContent).toContain('Jane Doe (003000000000001AAA)');
+        expect(el.shadowRoot.textContent).toContain('Phone: (null) → 555-0199');
+
+        const inspectBtn = el.shadowRoot.querySelector('lightning-button[data-action="inspect-related-targets"]');
+        expect(inspectBtn).not.toBeNull();
+        inspectBtn.click();
+        expect(inspectRelatedHandler).toHaveBeenCalledTimes(1);
+        expect(inspectRelatedHandler.mock.calls[0][0].detail.targets).toEqual([
+            { objectApiName: 'Opportunity', operations: ['Update'] }
+        ]);
+    });
 });

@@ -238,3 +238,77 @@ export function buildSimulationDiffCsv(simulationResult) {
     });
     return buildCsvString(headers, csvRows);
 }
+
+export function mergeRelatedRecords(baseRecords = [], extraRecords = [], logAnalysis = null, primaryIds = []) {
+    const primarySet = new Set(
+        (Array.isArray(primaryIds) ? primaryIds : []).map((id) => String(id || '').toLowerCase()).filter(Boolean)
+    );
+    const cascadingByObj = new Map();
+    const dmlList = Array.isArray(logAnalysis?.cascadingDml) ? logAnalysis.cascadingDml : [];
+    dmlList.forEach((d) => {
+        if (!d || !d.sobjectType) return;
+        const key = d.sobjectType.toLowerCase();
+        if (!cascadingByObj.has(key)) {
+            cascadingByObj.set(key, []);
+        }
+        if (d.triggeredBy && !cascadingByObj.get(key).includes(d.triggeredBy)) {
+            cascadingByObj.get(key).push(d.triggeredBy);
+        }
+    });
+
+    const out = [];
+    const seen = new Map();
+
+    const addRecord = (rec) => {
+        if (!rec || !rec.recordId) return;
+        if (primarySet.has(String(rec.recordId).toLowerCase())) return;
+        const key = `${rec.recordId}:${rec.action || 'Updated'}`;
+        const objTriggers = cascadingByObj.get(String(rec.objectApiName || '').toLowerCase()) || [];
+        const enrichedSource =
+            rec.source && rec.source !== 'Cascading DML'
+                ? rec.source
+                : objTriggers.length > 0
+                  ? objTriggers.join(', ')
+                  : rec.source || 'Cascading DML';
+
+        if (seen.has(key)) {
+            const idx = seen.get(key);
+            const existing = out[idx];
+            if ((!existing.changedFields || !existing.changedFields.length) && rec.changedFields?.length) {
+                out[idx] = { ...rec, source: enrichedSource };
+            }
+            return;
+        }
+        seen.set(key, out.length);
+        out.push({
+            ...rec,
+            source: enrichedSource
+        });
+    };
+
+    (Array.isArray(baseRecords) ? baseRecords : []).forEach(addRecord);
+    (Array.isArray(extraRecords) ? extraRecords : []).forEach(addRecord);
+    return out;
+}
+
+export function formatRelatedRecordSummary(rec) {
+    if (!rec || typeof rec !== 'object') return [];
+    const changed = Array.isArray(rec.changedFields) ? rec.changedFields : [];
+    if (changed.length > 0) {
+        return changed.map((c) => ({
+            key: `${c.apiName}_chg`,
+            apiName: c.apiName,
+            label: c.label || c.apiName,
+            text: `${c.apiName}: ${c.beforeValue ?? '(null)'} → ${c.afterValue ?? '(null)'}`,
+            isChanged: true
+        }));
+    }
+    const populated = Array.isArray(rec.populatedFields) ? rec.populatedFields : [];
+    return populated.map((p) => ({
+        key: `${p.apiName}_pop`,
+        apiName: p.apiName,
+        label: p.label || p.apiName,
+        text: `${p.apiName} = ${p.value}`,
+        isChanged: false
+    }));
+}

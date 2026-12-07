@@ -157,5 +157,26 @@ private class OrgCockpitFormulaControllerTest {
             threwSemicolon = true;
         }
         System.assert(threwSemicolon);
+
+        // Template mode referencing a bare picklist returns sanitized error without raw HTML links
+        String tplPicklistReq = JSON.serialize(new Map<String, Object>{
+            'objectApiName' => 'Account',
+            'formula' => '{!Industry}',
+            'parseAsTemplate' => true,
+            'mode' => 'validateOnly'
+        });
+        Map<String, Object> tplPicklistRes = (Map<String, Object>) JSON.deserializeUntyped(
+            OrgCockpitFormulaController.evaluateFormula(tplPicklistReq)
+        );
+        System.assertEquals(false, tplPicklistRes.get('valid'));
+        String errText = String.valueOf(tplPicklistRes.get('compileError'));
+        System.assert(!errText.containsIgnoreCase('<a'), 'compileError should not contain raw anchor tags: ' + errText);
+        System.assert(!errText.containsIgnoreCase('href='), 'compileError should not contain href attributes: ' + errText);
+
+        // Sanitizer helper unit check
+        String sanitized = OrgCockpitFormulaController.sanitizeFormulaError(
+            'Picklist error &amp; details <a href="https://help.salesforce.com">Tell me more!</a>'
+        );
+        System.assertEquals('Picklist error & details', sanitized);
     }
 }

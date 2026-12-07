@@ -11,7 +11,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
-import { runSimulatedTransactionWithLog } from 'c/sfSimulationService';
+import { inspectRelatedRecordsInDryRun, runSimulatedTransactionWithLog } from 'c/sfSimulationService';
 import { updateSoqlAutocomplete } from './soqlAutocomplete';
 import { makeSuggestion } from './soqlSuggestions';
 import { extractFromObject, maskQuotedStrings, readSoqlProjection, replaceFieldsAll } from './soqlSyntax';
@@ -133,12 +133,15 @@ export default class SfSoqlWorkspace extends LightningElement {
     soqlObjectFieldsMeta = [];
     captureSimulationLog = true;
     isSimulatingGrid = false;
+    isSimulatingGridRelated = false;
     gridSimulationDrawerOpen = false;
     gridSimulationResult = null;
     gridSimulationLogAnalysis = null;
     gridSimulationCapturedLog = null;
     gridSimulationLogWarning = '';
+    gridSimulationPendingRelatedTargets = [];
     gridSimulationError = '';
+    _lastGridSimRequestPayload = null;
 
     connectedCallback() {
         this.loadQueryHistory();
@@ -1258,6 +1261,7 @@ export default class SfSoqlWorkspace extends LightningElement {
         this.gridSimulationLogAnalysis = null;
         this.gridSimulationCapturedLog = null;
         this.gridSimulationLogWarning = '';
+        this.gridSimulationPendingRelatedTargets = [];
 
         try {
             const fieldTypeMap = new Map();
@@ -1276,28 +1280,70 @@ export default class SfSoqlWorkspace extends LightningElement {
             });
 
             const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            const requestPayload = {
+                operation: 'update',
+                objectApiName: targetObj,
+                allOrNone: false,
+                includeParentRollups: records.length <= 25,
+                records
+            };
+            this._lastGridSimRequestPayload = requestPayload;
             const out = await runSimulatedTransactionWithLog({
                 simulateDmlFn: simInvoker,
                 restRequestFn: this.restRequestFn,
                 userId: USER_ID,
                 captureLog: Boolean(this.captureSimulationLog),
-                requestPayload: {
-                    operation: 'update',
-                    objectApiName: targetObj,
-                    allOrNone: false,
-                    includeParentRollups: records.length <= 25,
-                    records
-                }
+                isProduction: Boolean(this.isProduction),
+                requestPayload
             });
 
             this.gridSimulationResult = out.simulationResult;
             this.gridSimulationLogAnalysis = out.logAnalysis;
             this.gridSimulationCapturedLog = out.capturedLog;
             this.gridSimulationLogWarning = out.logCaptureWarning || '';
+            this.gridSimulationPendingRelatedTargets = out.pendingRelatedTargets || [];
         } catch (err) {
             this.gridSimulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
         } finally {
             this.isSimulatingGrid = false;
+        }
+    }
+
+    async handleInspectRelatedFromGridSim(event) {
+        const targets = (event && event.detail && event.detail.targets) || this.gridSimulationPendingRelatedTargets;
+        if (
+            !targets ||
+            !targets.length ||
+            !this._lastGridSimRequestPayload ||
+            !this.gridSimulationResult ||
+            this.isSimulatingGridRelated
+        ) {
+            return;
+        }
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: this._lastGridSimRequestPayload.objectApiName || this.detectedFromObject || 'Record',
+                recordCount: (this._lastGridSimRequestPayload.records || []).length
+            });
+            if (!allowed) return;
+        }
+        this.isSimulatingGridRelated = true;
+        this.gridSimulationError = '';
+        try {
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            this.gridSimulationResult = await inspectRelatedRecordsInDryRun({
+                simulateDmlFn: simInvoker,
+                requestPayload: this._lastGridSimRequestPayload,
+                relatedDmlTargets: targets,
+                simulationResult: this.gridSimulationResult,
+                logAnalysis: this.gridSimulationLogAnalysis
+            });
+            this.gridSimulationPendingRelatedTargets = [];
+        } catch (err) {
+            this.gridSimulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isSimulatingGridRelated = false;
         }
     }
 

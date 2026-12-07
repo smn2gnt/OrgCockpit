@@ -273,17 +273,28 @@ export async function enableUserTraceFlag(restRequest, userId, options = {}) {
     const durationMinutes = Number.isFinite(rawDuration) ? Math.min(1440, Math.max(1, Math.round(rawDuration))) : 30;
     const requestedDebugLevelId = (options && options.debugLevelId) || null;
 
-    const now = new Date();
-    const exp = new Date(now.getTime() + durationMinutes * 60 * 1000);
+    const tfQuery =
+        `SELECT Id, StartDate, ExpirationDate, DebugLevelId FROM TraceFlag WHERE TracedEntityId = '${escapeSoqlLiteral(id18)}' ` +
+        `AND LogType = 'USER_DEBUG' ORDER BY ExpirationDate DESC LIMIT 5`;
+    const tfRes = await restRequest(`/tooling/query/?q=${encodeURIComponent(tfQuery)}`);
+    const serverDateMs = tfRes && tfRes.serverDate ? Date.parse(tfRes.serverDate) : NaN;
+    const nowMs = Number.isFinite(serverDateMs) ? serverDateMs : Date.now();
+    const now = new Date(nowMs);
+    const exp = new Date(nowMs + durationMinutes * 60 * 1000);
     const startDate = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const expirationDate = exp.toISOString();
 
-    const tfQuery =
-        `SELECT Id, ExpirationDate, DebugLevelId FROM TraceFlag WHERE TracedEntityId = '${escapeSoqlLiteral(id18)}' ` +
-        `AND LogType = 'USER_DEBUG' AND (StartDate = NULL OR StartDate <= ${startDate}) ` +
-        `AND ExpirationDate > ${startDate} ORDER BY ExpirationDate DESC LIMIT 1`;
-    const tfRes = await restRequest(`/tooling/query/?q=${encodeURIComponent(tfQuery)}`);
-    const activeFlag = extractRecords(tfRes)[0] || null;
+    const activeFlag =
+        extractRecords(tfRes).find((rec) => {
+            if (!rec || !rec.Id || !rec.ExpirationDate) return false;
+            const expMs = Date.parse(rec.ExpirationDate);
+            if (!Number.isFinite(expMs) || expMs <= nowMs) return false;
+            if (rec.StartDate) {
+                const startMs = Date.parse(rec.StartDate);
+                if (Number.isFinite(startMs) && startMs > nowMs + 5000) return false;
+            }
+            return true;
+        }) || null;
 
     let activeUntil = exp;
     let resolvedDebugLevelId = requestedDebugLevelId || (activeFlag && activeFlag.DebugLevelId) || '';

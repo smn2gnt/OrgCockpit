@@ -376,12 +376,15 @@
                 captured-log={gridSimulationCapturedLog}
                 log-capture-warning={gridSimulationLogWarning}
                 is-loading={isSimulatingGrid}
+                is-loading-related={isSimulatingGridRelated}
+                pending-related-targets={gridSimulationPendingRelatedTargets}
                 error-message={gridSimulationError}
                 show-proceed-button="true"
                 proceed-label="Save Grid Changes"
                 proceed-disabled={isSaveGridDisabled}
                 onproceed={handleSaveGridEdits}
                 oninspectrecord={handleInspectRelatedId}
+                oninspectrelated={handleInspectRelatedFromGridSim}
                 onopenlog={handleOpenCapturedLog}
                 onclose={handleCloseGridSimulation}
             ></c-sf-simulation-drawer>

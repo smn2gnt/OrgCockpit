@@ -15,7 +15,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
-import { runSimulatedTransactionWithLog } from 'c/sfSimulationService';
+import { inspectRelatedRecordsInDryRun, runSimulatedTransactionWithLog } from 'c/sfSimulationService';
 import { computeRecordFieldDiff, selectDefaultDiffPair } from './recordDiffHelper';
 
 function escapeSoqlLike(value) {
@@ -33,6 +33,55 @@ function escapeSoslTerm(value) {
         .trim();
     if (!trimmed) return '';
     return trimmed.replace(/[?&|!{}[\]()^~*:\\"'+-]/g, '\\$&');
+}
+
+function extractSaveErrorMessage(err) {
+    if (typeof err === 'string' && err.trim()) {
+        return err.trim();
+    }
+    if (!err || typeof err !== 'object') {
+        return 'Unknown error occurred while saving record.';
+    }
+    if (typeof err.message === 'string' && err.message.trim()) {
+        return err.message.trim();
+    }
+    const body = err.body;
+    if (typeof body === 'string' && body.trim()) {
+        return body.trim();
+    }
+    if (Array.isArray(body)) {
+        const msgs = body.map((item) => item && item.message).filter(Boolean);
+        if (msgs.length > 0) {
+            return [...new Set(msgs)].join(' | ');
+        }
+    }
+    if (body && typeof body === 'object') {
+        const output = body.output;
+        if (output && typeof output === 'object') {
+            const collected = [];
+            if (output.fieldErrors && typeof output.fieldErrors === 'object') {
+                Object.values(output.fieldErrors).forEach((arr) => {
+                    if (Array.isArray(arr)) {
+                        arr.forEach((fe) => {
+                            if (fe && fe.message) collected.push(fe.message);
+                        });
+                    }
+                });
+            }
+            if (Array.isArray(output.errors)) {
+                output.errors.forEach((e) => {
+                    if (e && e.message) collected.push(e.message);
+                });
+            }
+            if (collected.length > 0) {
+                return [...new Set(collected)].join(' | ');
+            }
+        }
+        if (typeof body.message === 'string' && body.message.trim()) {
+            return body.message.trim();
+        }
+    }
+    return 'Unknown error occurred while saving record.';
 }
 
 export default class SfRecordInspector extends NavigationMixin(LightningElement) {
@@ -86,11 +135,13 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
 
     // Dry-Run Simulator & Dynamic Formula Playground state
     @track isSimulatingRecord = false;
+    @track isLoadingRelatedSim = false;
     @track simulationDrawerOpen = false;
     @track simulationResult = null;
     @track simulationLogAnalysis = null;
     @track simulationCapturedLog = null;
     @track simulationLogWarning = '';
+    @track simulationPendingRelatedTargets = [];
     @track simulationError = '';
     @track captureSimulationLog = true;
 
@@ -102,6 +153,7 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     _filteredFieldsCache = null;
     _diffSeq = 0;
     _filteredDiffCache = null;
+    _lastSimRequestPayload = null;
 
     @wire(getRecord, { recordId: '$inspectedRecordId', layoutTypes: ['Full'], modes: ['View'] })
     wiredInspectedRecordHandler({ data }) {
@@ -529,31 +581,75 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
         this.simulationLogAnalysis = null;
         this.simulationCapturedLog = null;
         this.simulationLogWarning = '';
+        this.simulationPendingRelatedTargets = [];
 
         try {
             const payload = this.coercedDirtyFieldValues;
             const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            const requestPayload = {
+                operation: 'update',
+                objectApiName: inspectedObjectName,
+                allOrNone: false,
+                includeParentRollups: true,
+                records: [{ Id: inspectedRecordId, ...payload }]
+            };
+            this._lastSimRequestPayload = requestPayload;
             const out = await runSimulatedTransactionWithLog({
                 simulateDmlFn: simInvoker,
                 restRequestFn: this.restRequestFn,
                 userId: USER_ID,
                 captureLog: Boolean(this.captureSimulationLog),
-                requestPayload: {
-                    operation: 'update',
-                    objectApiName: inspectedObjectName,
-                    allOrNone: false,
-                    includeParentRollups: true,
-                    records: [{ Id: inspectedRecordId, ...payload }]
-                }
+                isProduction: Boolean(this.isProduction),
+                requestPayload
             });
             this.simulationResult = out.simulationResult;
             this.simulationLogAnalysis = out.logAnalysis;
             this.simulationCapturedLog = out.capturedLog;
             this.simulationLogWarning = out.logCaptureWarning || '';
+            this.simulationPendingRelatedTargets = out.pendingRelatedTargets || [];
         } catch (err) {
             this.simulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
         } finally {
             this.isSimulatingRecord = false;
+        }
+    }
+
+    async handleInspectRelatedFromSim(event) {
+        const targets = (event && event.detail && event.detail.targets) || this.simulationPendingRelatedTargets;
+        if (
+            !targets ||
+            !targets.length ||
+            !this._lastSimRequestPayload ||
+            !this.simulationResult ||
+            this.isLoadingRelatedSim
+        ) {
+            return;
+        }
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: this._lastSimRequestPayload.objectApiName || this.inspectedObjectName,
+                recordCount: 1,
+                recordId: this.inspectedRecordId
+            });
+            if (!allowed) return;
+        }
+        this.isLoadingRelatedSim = true;
+        this.simulationError = '';
+        try {
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            this.simulationResult = await inspectRelatedRecordsInDryRun({
+                simulateDmlFn: simInvoker,
+                requestPayload: this._lastSimRequestPayload,
+                relatedDmlTargets: targets,
+                simulationResult: this.simulationResult,
+                logAnalysis: this.simulationLogAnalysis
+            });
+            this.simulationPendingRelatedTargets = [];
+        } catch (err) {
+            this.simulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isLoadingRelatedSim = false;
         }
     }
 
@@ -644,7 +740,10 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                     'PATCH',
                     payload
                 );
-            } catch {
+            } catch (restErr) {
+                if (restErr && restErr.status >= 400 && restErr.status < 500) {
+                    throw restErr;
+                }
                 await updateRecord({
                     fields: {
                         ...payload,
@@ -676,7 +775,7 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                 await this.inspectRecord(inspectedRecordId, true);
             }
         } catch (err) {
-            const message = 'Failed to save changes: ' + (err.message || String(err));
+            const message = 'Failed to save changes: ' + extractSaveErrorMessage(err);
             if (inspectionSeq === this._recordInspectionSeq) this.recordInspectError = message;
             this.showToast('Update Failed', message, 'error');
         } finally {

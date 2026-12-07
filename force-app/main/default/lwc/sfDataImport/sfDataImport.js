@@ -10,7 +10,7 @@ import {
     isValidSalesforceId,
     to18CharId
 } from 'c/orgCockpitService';
-import { runSimulatedTransactionWithLog } from 'c/sfSimulationService';
+import { inspectRelatedRecordsInDryRun, runSimulatedTransactionWithLog } from 'c/sfSimulationService';
 import {
     SKIP_COLUMN_VALUE,
     UNMAPPED_COLUMN_VALUE,
@@ -135,11 +135,13 @@ export default class SfDataImport extends LightningElement {
     @track importSimulationSliceIndex = 0;
     @track captureSimulationLog = true;
     @track isSimulatingImport = false;
+    @track isSimulatingImportRelated = false;
     @track importSimulationDrawerOpen = false;
     @track importSimulationResult = null;
     @track importSimulationLogAnalysis = null;
     @track importSimulationCapturedLog = null;
     @track importSimulationLogWarning = '';
+    @track importSimulationPendingRelatedTargets = [];
     @track importSimulationError = '';
 
     _importDescribeSeq = 0;
@@ -149,6 +151,7 @@ export default class SfDataImport extends LightningElement {
     _computedMappingsCache = null;
     _resultCountsCache = null;
     _filteredResultsCache = null;
+    _lastImportSimRequestPayload = null;
 
     disconnectedCallback() {
         this.importStopRequested = true;
@@ -1996,6 +1999,7 @@ export default class SfDataImport extends LightningElement {
         this.importSimulationLogAnalysis = null;
         this.importSimulationCapturedLog = null;
         this.importSimulationLogWarning = '';
+        this.importSimulationPendingRelatedTargets = [];
 
         try {
             const records = sliceRows.map((r) => {
@@ -2011,31 +2015,73 @@ export default class SfDataImport extends LightningElement {
             });
             const rowNumbers = sliceRows.map((r) => r.rowNumber);
             const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            const requestPayload = {
+                operation: this.importAction,
+                objectApiName: this.importObjectName,
+                externalIdField: this.importAction === 'upsert' ? this.importExternalIdField : '',
+                allOrNone: Boolean(this.importAllOrNone),
+                includeParentRollups: sliceRows.length <= 25,
+                rowNumbers,
+                records
+            };
+            this._lastImportSimRequestPayload = requestPayload;
 
             const out = await runSimulatedTransactionWithLog({
                 simulateDmlFn: simInvoker,
                 restRequestFn: this.restRequestFn,
                 userId: USER_ID,
                 captureLog: Boolean(this.captureSimulationLog),
-                requestPayload: {
-                    operation: this.importAction,
-                    objectApiName: this.importObjectName,
-                    externalIdField: this.importAction === 'upsert' ? this.importExternalIdField : '',
-                    allOrNone: Boolean(this.importAllOrNone),
-                    includeParentRollups: sliceRows.length <= 25,
-                    rowNumbers,
-                    records
-                }
+                isProduction: Boolean(this.isProduction),
+                requestPayload
             });
 
             this.importSimulationResult = out.simulationResult;
             this.importSimulationLogAnalysis = out.logAnalysis;
             this.importSimulationCapturedLog = out.capturedLog;
             this.importSimulationLogWarning = out.logCaptureWarning || '';
+            this.importSimulationPendingRelatedTargets = out.pendingRelatedTargets || [];
         } catch (err) {
             this.importSimulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
         } finally {
             this.isSimulatingImport = false;
+        }
+    }
+
+    async handleInspectRelatedFromSim(event) {
+        const targets = (event && event.detail && event.detail.targets) || this.importSimulationPendingRelatedTargets;
+        if (
+            !targets ||
+            !targets.length ||
+            !this._lastImportSimRequestPayload ||
+            !this.importSimulationResult ||
+            this.isSimulatingImportRelated
+        ) {
+            return;
+        }
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: this._lastImportSimRequestPayload.objectApiName || this.importObjectName,
+                recordCount: (this._lastImportSimRequestPayload.records || []).length
+            });
+            if (!allowed) return;
+        }
+        this.isSimulatingImportRelated = true;
+        this.importSimulationError = '';
+        try {
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            this.importSimulationResult = await inspectRelatedRecordsInDryRun({
+                simulateDmlFn: simInvoker,
+                requestPayload: this._lastImportSimRequestPayload,
+                relatedDmlTargets: targets,
+                simulationResult: this.importSimulationResult,
+                logAnalysis: this.importSimulationLogAnalysis
+            });
+            this.importSimulationPendingRelatedTargets = [];
+        } catch (err) {
+            this.importSimulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isSimulatingImportRelated = false;
         }
     }
 

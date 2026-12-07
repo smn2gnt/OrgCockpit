@@ -256,6 +256,7 @@ export class BridgeClient {
                 const err = new Error(msg.error || `HTTP ${msg.status}`);
                 err.status = msg.status;
                 err.body = msg.data && msg.data.body;
+                err.serverDate = msg.data && msg.data.serverDate;
                 if (msg.status === 0 || (msg.data && msg.data.aborted)) {
                     err.isAborted = true;
                 }

@@ -35,7 +35,7 @@
                     <value>1150</value>
                 </componentInstanceProperties>
                 <componentName>orgCockpitConsole</componentName>
-                <identifier>c_orgCockpitConsole</identifier>
+                <identifier>orgCockpitConsole</identifier>
             </componentInstance>
         </itemInstances>
         <itemInstances>
@@ -54,6 +54,10 @@
     <masterLabel>OrgCockpit UtilityBar</masterLabel>
     <template>
         <name>one:utilityBarTemplateDesktop</name>
+        <properties>
+            <name>isLeftAligned</name>
+            <value>false</value>
+        </properties>
     </template>
     <type>UtilityBar</type>
 </FlexiPage>

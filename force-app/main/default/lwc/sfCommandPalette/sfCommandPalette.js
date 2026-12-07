@@ -530,7 +530,8 @@ export default class SfCommandPalette extends LightningElement {
         if ((!intent || intent === 'records') && term.length >= 2) {
             (Array.isArray(recordResults) ? recordResults : []).forEach((rec) => {
                 if (!rec || !rec.id) return;
-                if (matchesSearch(term, rec.title, rec.subtitle, rec.objectName, rec.id)) {
+                const matchedByServerTerm = Boolean(rec.searchTerm && lowerTerm && rec.searchTerm === lowerTerm);
+                if (matchedByServerTerm || matchesSearch(term, rec.title, rec.subtitle, rec.objectName, rec.id)) {
                     items.push({
                         id: `org_rec_${rec.id}`,
                         type: 'inspect-record',
