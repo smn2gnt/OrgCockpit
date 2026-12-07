@@ -134,6 +134,8 @@ export default class SfCommandPalette extends LightningElement {
     @api isUtilityExpanded = false;
     @api isConsoleNavigation = false;
     @api allObjectsList = [];
+    @api getObjectsCatalogFn;
+    @api objectsCatalogVersion = 0;
     @api keyPrefixMap = {};
     @api savedQueries = [];
     @api queryHistory = [];
@@ -207,7 +209,9 @@ export default class SfCommandPalette extends LightningElement {
     _getBaseCommands() {
         const searchTerm = this.searchTerm;
         const activeCategory = this.activeCategory;
-        const allObjectsList = this.allObjectsList;
+        const allObjectsList =
+            typeof this.getObjectsCatalogFn === 'function' ? this.getObjectsCatalogFn() || [] : this.allObjectsList;
+        const objectsCatalogVersion = this.objectsCatalogVersion;
         const keyPrefixMap = this.keyPrefixMap;
         const savedQueries = this.savedQueries;
         const queryHistory = this.queryHistory;
@@ -225,6 +229,7 @@ export default class SfCommandPalette extends LightningElement {
             cache.searchTerm === searchTerm &&
             cache.activeCategory === activeCategory &&
             cache.allObjectsList === allObjectsList &&
+            cache.objectsCatalogVersion === objectsCatalogVersion &&
             cache.keyPrefixMap === keyPrefixMap &&
             cache.savedQueries === savedQueries &&
             cache.queryHistory === queryHistory &&
@@ -698,6 +703,7 @@ export default class SfCommandPalette extends LightningElement {
             searchTerm,
             activeCategory,
             allObjectsList,
+            objectsCatalogVersion,
             keyPrefixMap,
             savedQueries,
             queryHistory,

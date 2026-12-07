@@ -353,4 +353,70 @@ describe('c-sf-metadata-explorer', () => {
         expect(pg).not.toBeNull();
         expect(pg.shadowRoot.textContent).toContain('Lovelace, Ada');
     });
+
+    it('supports getObjectsCatalogFn + objectsCatalogVersion and progressively paginates large field tables', async () => {
+        const manyFields = [];
+        for (let i = 0; i < 230; i++) {
+            manyFields.push({
+                name: `Field_${String(i).padStart(3, '0')}__c`,
+                label: `Field ${i}`,
+                type: 'string',
+                length: 50,
+                createable: true,
+                updateable: true,
+                nillable: true
+            });
+        }
+        const catalog = [
+            {
+                name: 'Account',
+                label: 'Account',
+                keyPrefix: '001',
+                custom: false,
+                _nameLower: 'account',
+                _labelLower: 'account',
+                _prefixLower: '001'
+            },
+            {
+                name: 'Big_Object__c',
+                label: 'Big Object',
+                keyPrefix: 'a0B',
+                custom: true,
+                _nameLower: 'big_object__c',
+                _labelLower: 'big object',
+                _prefixLower: 'a0b'
+            }
+        ];
+
+        const el = createElement('c-sf-metadata-explorer', { is: SfMetadataExplorer });
+        el.bridgeReady = true;
+        el.isActiveTab = true;
+        el.getObjectsCatalogFn = () => catalog;
+        el.objectsCatalogVersion = 1;
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue({
+            name: 'Account',
+            label: 'Account',
+            keyPrefix: '001',
+            fields: manyFields,
+            childRelationships: [],
+            recordTypeInfos: []
+        });
+        document.body.appendChild(el);
+        await flushPromises(10);
+
+        // Object sidebar shows both objects from callback provider
+        expect(el.shadowRoot.querySelectorAll('.sidebar-item')).toHaveLength(2);
+
+        // Initially only 100 fields are rendered in the table, with a Show more button
+        expect(el.shadowRoot.querySelectorAll('tbody tr')).toHaveLength(100);
+        const showMoreFieldsBtn = Array.from(el.shadowRoot.querySelectorAll('button.sidebar-more-btn')).find((b) =>
+            b.textContent.includes('more fields')
+        );
+        expect(showMoreFieldsBtn).toBeDefined();
+        expect(showMoreFieldsBtn.textContent).toContain('Show 100 more fields (130 remaining)');
+
+        showMoreFieldsBtn.click();
+        await flushPromises();
+        expect(el.shadowRoot.querySelectorAll('tbody tr')).toHaveLength(200);
+    });
 });

@@ -379,7 +379,8 @@
                     is-utility-expanded={isUtilityExpanded}
                     is-console-navigation={isConsoleNavigation}
                     workspace-tools={workspaceToolsForPalette}
-                    all-objects-list={allObjectsList}
+                    get-objects-catalog-fn={boundGetObjectsCatalog}
+                    objects-catalog-version={objectsCatalogVersion}
                     key-prefix-map={keyPrefixToObjectMap}
                     saved-queries={paletteSavedQueries}
                     query-history={paletteQueryHistory}
@@ -663,7 +664,8 @@
                                 read-only-mode={isSafeMode}
                                 is-production={isProductionOrg}
                                 is-console-navigation={isConsoleNavigation}
-                                all-objects-list={allObjectsList}
+                                get-objects-catalog-fn={boundGetObjectsCatalog}
+                                objects-catalog-version={objectsCatalogVersion}
                                 org-info={orgInfo}
                                 rest-request-fn={boundRestRequest}
                                 get-object-describe-fn={boundGetObjectDescribe}
@@ -688,7 +690,8 @@
                                 read-only-mode={isSafeMode}
                                 is-production={isProductionOrg}
                                 active-record-id={activeRecordId}
-                                all-objects-list={allObjectsList}
+                                get-objects-catalog-fn={boundGetObjectsCatalog}
+                                objects-catalog-version={objectsCatalogVersion}
                                 key-prefix-map={keyPrefixToObjectMap}
                                 rest-request-fn={boundRestRequest}
                                 get-object-describe-fn={boundGetObjectDescribe}
@@ -707,7 +710,8 @@
                                 data-tool-component="metadata"
                                 bridge-ready={bridgeReady}
                                 is-active-tab={isTabMetadata}
-                                all-objects-list={allObjectsList}
+                                get-objects-catalog-fn={boundGetObjectsCatalog}
+                                objects-catalog-version={objectsCatalogVersion}
                                 get-object-describe-fn={boundGetObjectDescribe}
                                 onopenquery={handleOpenQueryEvent}
                                 onopenimport={handleOpenImportFromMetadataEvent}
@@ -717,204 +721,212 @@
                         </div>
                     </template>
 
-                    <!-- TOOL 5: DEBUG LOGS & USER TRACE FLAG MANAGER -->
-                    <template lwc:if={isTabLogs}>
-                        <div class="devtools-body">
-                            <div class="panel-card">
-                                <div class="toolbar-row">
-                                    <div class="toolbar-group">
-                                        <lightning-button
-                                            label={logSidebarToggleLabel}
-                                            icon-name="utility:side_list"
-                                            onclick={handleToggleLogSidebar}
-                                        >
-                                        </lightning-button>
-                                        <lightning-button
-                                            label="Refresh Logs"
-                                            variant="brand"
-                                            icon-name="utility:refresh"
-                                            onclick={handleRefreshDebugLogs}
-                                            disabled={isLoadingLogs}
-                                        >
-                                        </lightning-button>
-                                        <lightning-button
-                                            label="Enable 30-Min Debug Trace on My User"
-                                            variant="success"
-                                            icon-name="utility:record"
-                                            onclick={handleEnableMyTraceFlag}
-                                            disabled={isLoadingLogs}
-                                        >
-                                        </lightning-button>
-                                        <lightning-button
-                                            label="Upload .log"
-                                            icon-name="utility:upload"
-                                            onclick={handleTriggerLogFileUpload}
-                                        >
-                                        </lightning-button>
-                                        <input
-                                            type="file"
-                                            class="log-file-input"
-                                            accept=".log,.txt,text/plain"
-                                            onchange={handleLogFileChange}
-                                        />
-                                        <lightning-button
-                                            label="Paste Log"
-                                            icon-name="utility:paste"
-                                            onclick={handleToggleLogPasteDrawer}
-                                        >
-                                        </lightning-button>
-                                        <lightning-button
-                                            label={exceptionWatchToggleLabel}
-                                            variant={exceptionWatchToggleVariant}
-                                            icon-name="utility:notification"
-                                            data-action="toggle-exception-watch"
-                                            onclick={handleToggleExceptionLogWatch}
-                                        >
-                                        </lightning-button>
-                                        <template lwc:if={traceFlagStatusMessage}>
-                                            <span class="type-badge">{traceFlagStatusMessage}</span>
-                                        </template>
-                                        <template lwc:if={logFilterUserId}>
-                                            <span class="filter-chip active user-log-filter-chip">
-                                                User: {logFilterUserName}
-                                                <button
-                                                    type="button"
-                                                    class="query-tab-close"
-                                                    onclick={handleClearLogUserFilter}
-                                                    title="Clear user filter and load all logs"
-                                                >
-                                                    &times;
-                                                </button>
-                                            </span>
-                                        </template>
-                                    </div>
-                                    <div class="toolbar-group">
-                                        <lightning-input
-                                            type="search"
-                                            variant="label-hidden"
-                                            placeholder="Filter logs by User, Operation, Status..."
-                                            value={logListFilter}
-                                            onchange={handleLogListFilterChange}
-                                            style="width: 260px"
-                                        >
-                                        </lightning-input>
-                                    </div>
-                                </div>
-
-                                <template lwc:if={showLogPasteDrawer}>
-                                    <div class="slds-m-top_small">
-                                        <textarea
-                                            class="log-paste-editor"
-                                            placeholder="Paste raw Salesforce Apex debug log text here..."
-                                            oninput={handlePastedLogDraftChange}
-                                        >
-{pastedLogDraft}</textarea>
-                                        <div class="toolbar-group slds-m-top_x-small">
+                    <!-- TOOL 5: DEBUG LOGS & USER TRACE FLAG MANAGER (mount on first visit, preserved across switches) -->
+                    <template lwc:if={shouldRenderLogsPane}>
+                        <div class="tab-pane" hidden={isNotTabLogs}>
+                            <div class="devtools-body">
+                                <div class="panel-card">
+                                    <div class="toolbar-row">
+                                        <div class="toolbar-group">
                                             <lightning-button
-                                                label="Visualise Pasted Log"
-                                                variant="brand"
-                                                onclick={handleLoadPastedLog}
+                                                label={logSidebarToggleLabel}
+                                                icon-name="utility:side_list"
+                                                onclick={handleToggleLogSidebar}
                                             >
                                             </lightning-button>
-                                            <lightning-button label="Cancel" onclick={handleToggleLogPasteDrawer}>
+                                            <lightning-button
+                                                label="Refresh Logs"
+                                                variant="brand"
+                                                icon-name="utility:refresh"
+                                                onclick={handleRefreshDebugLogs}
+                                                disabled={isLoadingLogs}
+                                            >
                                             </lightning-button>
-                                        </div>
-                                    </div>
-                                </template>
-                            </div>
-
-                            <template lwc:if={logsError}>
-                                <div class="error-banner">{logsError}</div>
-                            </template>
-
-                            <div class={logsSplitLayoutClass}>
-                                <template lwc:if={showLogSidebar}>
-                                    <div class="panel-card">
-                                        <h3 class="slds-text-title_caps slds-m-bottom_x-small">
-                                            Recent Apex Debug Logs ({filteredDebugLogs.length})
-                                        </h3>
-                                        <div class="sidebar-list">
-                                            <template for:each={filteredDebugLogs} for:item="lg">
-                                                <div
-                                                    key={lg.Id}
-                                                    class={lg.itemClass}
-                                                    data-id={lg.Id}
-                                                    onclick={handleSelectDebugLog}
-                                                >
-                                                    <div>
-                                                        <div><strong>{lg.Operation}</strong></div>
-                                                        <div class="slds-text-color_weak" style="font-size: 0.72rem">
-                                                            {lg.userName} &bull; {lg.formattedTime} &bull; {lg.sizeKb}
-                                                            KB
-                                                        </div>
-                                                    </div>
-                                                    <span class="type-badge">{lg.Status}</span>
-                                                </div>
+                                            <lightning-button
+                                                label="Enable 30-Min Debug Trace on My User"
+                                                variant="success"
+                                                icon-name="utility:record"
+                                                onclick={handleEnableMyTraceFlag}
+                                                disabled={isLoadingLogs}
+                                            >
+                                            </lightning-button>
+                                            <lightning-button
+                                                label="Upload .log"
+                                                icon-name="utility:upload"
+                                                onclick={handleTriggerLogFileUpload}
+                                            >
+                                            </lightning-button>
+                                            <input
+                                                type="file"
+                                                class="log-file-input"
+                                                accept=".log,.txt,text/plain"
+                                                onchange={handleLogFileChange}
+                                            />
+                                            <lightning-button
+                                                label="Paste Log"
+                                                icon-name="utility:paste"
+                                                onclick={handleToggleLogPasteDrawer}
+                                            >
+                                            </lightning-button>
+                                            <lightning-button
+                                                label={exceptionWatchToggleLabel}
+                                                variant={exceptionWatchToggleVariant}
+                                                icon-name="utility:notification"
+                                                data-action="toggle-exception-watch"
+                                                onclick={handleToggleExceptionLogWatch}
+                                            >
+                                            </lightning-button>
+                                            <template lwc:if={traceFlagStatusMessage}>
+                                                <span class="type-badge">{traceFlagStatusMessage}</span>
+                                            </template>
+                                            <template lwc:if={logFilterUserId}>
+                                                <span class="filter-chip active user-log-filter-chip">
+                                                    User: {logFilterUserName}
+                                                    <button
+                                                        type="button"
+                                                        class="query-tab-close"
+                                                        onclick={handleClearLogUserFilter}
+                                                        title="Clear user filter and load all logs"
+                                                    >
+                                                        &times;
+                                                    </button>
+                                                </span>
                                             </template>
                                         </div>
+                                        <div class="toolbar-group">
+                                            <lightning-input
+                                                type="search"
+                                                variant="label-hidden"
+                                                placeholder="Filter logs by User, Operation, Status..."
+                                                value={logListFilter}
+                                                onchange={handleLogListFilterChange}
+                                                style="width: 260px"
+                                            >
+                                            </lightning-input>
+                                        </div>
                                     </div>
+
+                                    <template lwc:if={showLogPasteDrawer}>
+                                        <div class="slds-m-top_small">
+                                            <textarea
+                                                class="log-paste-editor"
+                                                placeholder="Paste raw Salesforce Apex debug log text here..."
+                                                oninput={handlePastedLogDraftChange}
+                                            >
+{pastedLogDraft}</textarea>
+                                            <div class="toolbar-group slds-m-top_x-small">
+                                                <lightning-button
+                                                    label="Visualise Pasted Log"
+                                                    variant="brand"
+                                                    onclick={handleLoadPastedLog}
+                                                >
+                                                </lightning-button>
+                                                <lightning-button label="Cancel" onclick={handleToggleLogPasteDrawer}>
+                                                </lightning-button>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+
+                                <template lwc:if={logsError}>
+                                    <div class="error-banner">{logsError}</div>
                                 </template>
 
-                                <div>
-                                    <c-sf-log-visualiser
-                                        data-tool-component="logs"
-                                        raw-log-body={rawLogBody}
-                                        log-metadata={activeLogMetadata}
-                                        is-loading={isLoadingLogBody}
-                                        ondownloadlog={handleDownloadLogFile}
-                                        onopenquery={handleOpenQueryEvent}
-                                        oninspectrecord={handleInspectRecordEvent}
-                                    ></c-sf-log-visualiser>
+                                <div class={logsSplitLayoutClass}>
+                                    <template lwc:if={showLogSidebar}>
+                                        <div class="panel-card">
+                                            <h3 class="slds-text-title_caps slds-m-bottom_x-small">
+                                                Recent Apex Debug Logs ({filteredDebugLogs.length})
+                                            </h3>
+                                            <div class="sidebar-list">
+                                                <template for:each={filteredDebugLogs} for:item="lg">
+                                                    <div
+                                                        key={lg.Id}
+                                                        class={lg.itemClass}
+                                                        data-id={lg.Id}
+                                                        onclick={handleSelectDebugLog}
+                                                    >
+                                                        <div>
+                                                            <div><strong>{lg.Operation}</strong></div>
+                                                            <div
+                                                                class="slds-text-color_weak"
+                                                                style="font-size: 0.72rem"
+                                                            >
+                                                                {lg.userName} &bull; {lg.formattedTime} &bull;
+                                                                {lg.sizeKb} KB
+                                                            </div>
+                                                        </div>
+                                                        <span class="type-badge">{lg.Status}</span>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </template>
+
+                                    <div>
+                                        <c-sf-log-visualiser
+                                            data-tool-component="logs"
+                                            is-active-tab={isTabLogs}
+                                            raw-log-body={rawLogBody}
+                                            log-metadata={activeLogMetadata}
+                                            is-loading={isLoadingLogBody}
+                                            ondownloadlog={handleDownloadLogFile}
+                                            onopenquery={handleOpenQueryEvent}
+                                            oninspectrecord={handleInspectRecordEvent}
+                                        ></c-sf-log-visualiser>
+                                    </div>
                                 </div>
                             </div>
                         </div>
                     </template>
 
-                    <!-- TOOL 6: USER QUICK SEARCH & ACTIONS -->
-                    <template lwc:if={isTabUsers}>
-                        <div class="devtools-body">
-                            <c-sf-user-quick-actions
-                                data-tool-component="users"
-                                variant="full"
-                                bridge-ready={bridgeReady}
-                                read-only-mode={isSafeMode}
-                                search-term={userSearchTerm}
-                                active-filter={userActiveFilter}
-                                user-type-filter={userTypeFilter}
-                                search-results={userSearchResults}
-                                is-searching={isSearchingUsers}
-                                search-error={userSearchError}
-                                selected-user={selectedUserViewModel}
-                                is-loading-user-detail={isLoadingUserDetail}
-                                debug-levels={userDebugLevels}
-                                selected-debug-level-id={selectedUserDebugLevelId}
-                                trace-duration-minutes={userTraceDurationMinutes}
-                                user-perm-sets={userPermSets}
-                                user-perm-set-groups={userPermSetGroups}
-                                available-perm-sets={availablePermSets}
-                                available-perm-set-groups={availablePermSetGroups}
-                                active-perm-drawer={activeUserPermDrawer}
-                                is-loading-permissions={isLoadingUserPerms}
-                                permissions-error={userPermsError}
-                                action-in-progress={userActionInProgress}
-                                action-error={userActionError}
-                                onusersearch={handleUserSearch}
-                                onselectuser={handleSelectUser}
-                                onselectnetwork={handleSelectUserNetwork}
-                                ontracedurationchange={handleUserTraceDurationChange}
-                                ondebuglevelchange={handleUserDebugLevelChange}
-                                onenablelogs={handleEnableUserLogs}
-                                ondisablelogs={handleDisableUserLogs}
-                                ontoggledebugmode={handleToggleUserDebugMode}
-                                onresetpassword={handleResetUserPassword}
-                                ontogglefreeze={handleToggleUserFreeze}
-                                onopenpermdrawer={handleOpenUserPermDrawer}
-                                onassignperm={handleAssignUserPerm}
-                                onremoveperm={handleRemoveUserPerm}
-                                oncopytext={handleCopyFromUserActions}
-                                oninspectrecord={handleInspectUserRecord}
-                                onviewuserlogs={handleViewUserLogs}
-                            ></c-sf-user-quick-actions>
+                    <!-- TOOL 6: USER QUICK SEARCH & ACTIONS (mount on first visit, preserved across switches) -->
+                    <template lwc:if={shouldRenderUsersPane}>
+                        <div class="tab-pane" hidden={isNotTabUsers}>
+                            <div class="devtools-body">
+                                <c-sf-user-quick-actions
+                                    data-tool-component="users"
+                                    variant="full"
+                                    bridge-ready={bridgeReady}
+                                    read-only-mode={isSafeMode}
+                                    search-term={userSearchTerm}
+                                    active-filter={userActiveFilter}
+                                    user-type-filter={userTypeFilter}
+                                    search-results={userSearchResults}
+                                    is-searching={isSearchingUsers}
+                                    search-error={userSearchError}
+                                    selected-user={selectedUserViewModel}
+                                    is-loading-user-detail={isLoadingUserDetail}
+                                    debug-levels={userDebugLevels}
+                                    selected-debug-level-id={selectedUserDebugLevelId}
+                                    trace-duration-minutes={userTraceDurationMinutes}
+                                    user-perm-sets={userPermSets}
+                                    user-perm-set-groups={userPermSetGroups}
+                                    available-perm-sets={availablePermSets}
+                                    available-perm-set-groups={availablePermSetGroups}
+                                    active-perm-drawer={activeUserPermDrawer}
+                                    is-loading-permissions={isLoadingUserPerms}
+                                    permissions-error={userPermsError}
+                                    action-in-progress={userActionInProgress}
+                                    action-error={userActionError}
+                                    onusersearch={handleUserSearch}
+                                    onselectuser={handleSelectUser}
+                                    onselectnetwork={handleSelectUserNetwork}
+                                    ontracedurationchange={handleUserTraceDurationChange}
+                                    ondebuglevelchange={handleUserDebugLevelChange}
+                                    onenablelogs={handleEnableUserLogs}
+                                    ondisablelogs={handleDisableUserLogs}
+                                    ontoggledebugmode={handleToggleUserDebugMode}
+                                    onresetpassword={handleResetUserPassword}
+                                    ontogglefreeze={handleToggleUserFreeze}
+                                    onopenpermdrawer={handleOpenUserPermDrawer}
+                                    onassignperm={handleAssignUserPerm}
+                                    onremoveperm={handleRemoveUserPerm}
+                                    oncopytext={handleCopyFromUserActions}
+                                    oninspectrecord={handleInspectUserRecord}
+                                    onviewuserlogs={handleViewUserLogs}
+                                ></c-sf-user-quick-actions>
+                            </div>
                         </div>
                     </template>
 
@@ -927,7 +939,8 @@
                                 is-active-tab={isTabEvents}
                                 read-only-mode={isSafeMode}
                                 is-production={isProductionOrg}
-                                all-objects-list={allObjectsList}
+                                get-objects-catalog-fn={boundGetObjectsCatalog}
+                                objects-catalog-version={objectsCatalogVersion}
                                 rest-request-fn={boundRestRequest}
                                 get-object-describe-fn={boundGetObjectDescribe}
                                 confirm-write-fn={boundConfirmWrite}

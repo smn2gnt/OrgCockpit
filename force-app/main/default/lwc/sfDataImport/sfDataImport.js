@@ -84,6 +84,8 @@ export default class SfDataImport extends LightningElement {
     @api isProduction = false;
     @api activeRecordId = '';
     @api allObjectsList = [];
+    @api getObjectsCatalogFn;
+    @api objectsCatalogVersion = 0;
     @api keyPrefixMap = {};
     @api restRequestFn;
     @api confirmWriteFn;
@@ -448,24 +450,28 @@ export default class SfDataImport extends LightningElement {
         return this.showImportWriteOptions && this.isImportBulkMode && this.importAssignRuleMode === 'disable';
     }
 
+    getEffectiveObjectsList() {
+        if (typeof this.getObjectsCatalogFn === 'function') {
+            return this.getObjectsCatalogFn() || [];
+        }
+        return this.allObjectsList || [];
+    }
+
     get filteredImportObjects() {
         const q = (this.importObjectSearch || '').trim().toLowerCase();
-        const source = this.allObjectsList || [];
+        const source = this.getEffectiveObjectsList();
         if (!q) {
             return source.slice(0, 50);
         }
         const prefixMatches = [];
         const otherMatches = [];
         for (const obj of source) {
-            const nameLower = obj.name.toLowerCase();
-            const labelLower = (obj.label || '').toLowerCase();
+            const nameLower = obj._nameLower || obj.name.toLowerCase();
+            const labelLower = obj._labelLower !== undefined ? obj._labelLower : (obj.label || '').toLowerCase();
+            const prefixLower = obj._prefixLower !== undefined ? obj._prefixLower : (obj.keyPrefix || '').toLowerCase();
             if (nameLower.startsWith(q) || labelLower.startsWith(q)) {
                 prefixMatches.push(obj);
-            } else if (
-                nameLower.includes(q) ||
-                labelLower.includes(q) ||
-                (obj.keyPrefix && obj.keyPrefix.toLowerCase() === q)
-            ) {
+            } else if (nameLower.includes(q) || labelLower.includes(q) || (prefixLower && prefixLower === q)) {
                 otherMatches.push(obj);
             }
             if (prefixMatches.length + otherMatches.length >= 60) break;
@@ -1171,8 +1177,9 @@ export default class SfDataImport extends LightningElement {
     handleImportObjectSearchInput(event) {
         this.importObjectSearch = event.target.value || '';
         this.showImportObjectDropdown = true;
-        const exact = (this.allObjectsList || []).find(
-            (o) => o.name.toLowerCase() === this.importObjectSearch.trim().toLowerCase()
+        const targetLower = this.importObjectSearch.trim().toLowerCase();
+        const exact = this.getEffectiveObjectsList().find(
+            (o) => (o._nameLower || o.name.toLowerCase()) === targetLower
         );
         if (exact && exact.name !== this.importObjectName) {
             this.importObjectName = exact.name;

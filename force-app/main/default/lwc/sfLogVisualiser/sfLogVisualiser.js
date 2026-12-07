@@ -91,9 +91,22 @@ function getReplayShortcutAction(event) {
 
 export default class SfLogVisualiser extends LightningElement {
     _rawLogBody = '';
+    _isActiveTab = true;
 
     @api logMetadata = null;
     @api isLoading = false;
+
+    @api
+    get isActiveTab() {
+        return this._isActiveTab;
+    }
+    set isActiveTab(val) {
+        const next = val !== false;
+        if (!next && this._isActiveTab) {
+            this.stopPlayback();
+        }
+        this._isActiveTab = next;
+    }
 
     @api
     get rawLogBody() {
@@ -1221,7 +1234,7 @@ export default class SfLogVisualiser extends LightningElement {
     }
 
     handleWindowKeyDown(event) {
-        if (!event || this.activeView !== 'replay' || !this.hasReplaySteps) return;
+        if (!this._isActiveTab || !event || this.activeView !== 'replay' || !this.hasReplaySteps) return;
         const action = getReplayShortcutAction(event);
         if (!action) return;
         if (isEditableEventTarget(event, this.template)) return;

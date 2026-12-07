@@ -219,4 +219,29 @@ describe('c-sf-log-visualiser', () => {
         await flushPromises();
         expect(el.shadowRoot.querySelector('.scrubber-header').textContent).toContain('Step 2 /');
     });
+
+    it('ignores global replay shortcuts and stops playback when isActiveTab is false', async () => {
+        const el = createElement('c-sf-log-visualiser', { is: SfLogVisualiser });
+        el.rawLogBody = SAMPLE_LOG;
+        el.isActiveTab = true;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        el.shadowRoot.querySelector('button.subview-tab[data-view="replay"]').click();
+        await flushPromises();
+        expect(el.shadowRoot.querySelector('.scrubber-header').textContent).toContain('Step 1 /');
+
+        el.isActiveTab = false;
+        await flushPromises();
+
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        await flushPromises();
+        expect(el.shadowRoot.querySelector('.scrubber-header').textContent).toContain('Step 1 /');
+
+        el.isActiveTab = true;
+        await flushPromises();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        await flushPromises();
+        expect(el.shadowRoot.querySelector('.scrubber-header').textContent).toContain('Step 2 /');
+    });
 });

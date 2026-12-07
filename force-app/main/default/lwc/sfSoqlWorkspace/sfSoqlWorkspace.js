@@ -32,17 +32,29 @@ export default class SfSoqlWorkspace extends LightningElement {
     @api confirmWriteFn;
     @api simulateDmlFn;
     @api evaluateFormulaFn;
+    @api getObjectsCatalogFn;
+    @api objectsCatalogVersion = 0;
 
     _allObjectsList = [];
-    _indexedObjects = [];
+    _indexedObjects = null;
 
     @api
     get allObjectsList() {
         return this._allObjectsList;
     }
     set allObjectsList(val) {
-        const source = Array.isArray(val) ? val : [];
-        this._allObjectsList = source;
+        this._allObjectsList = Array.isArray(val) ? val : [];
+        this._indexedObjects = null;
+    }
+
+    getIndexedObjects() {
+        if (typeof this.getObjectsCatalogFn === 'function') {
+            return this.getObjectsCatalogFn() || [];
+        }
+        if (this._indexedObjects !== null) {
+            return this._indexedObjects;
+        }
+        const source = this._allObjectsList;
         const indexed = [];
         for (let i = 0; i < source.length; i++) {
             const o = source[i];
@@ -54,12 +66,13 @@ export default class SfSoqlWorkspace extends LightningElement {
                 name,
                 label,
                 keyPrefix,
-                _nameLower: name.toLowerCase(),
-                _labelLower: label.toLowerCase(),
-                _prefixLower: keyPrefix.toLowerCase()
+                _nameLower: o._nameLower || name.toLowerCase(),
+                _labelLower: o._labelLower !== undefined ? o._labelLower : label.toLowerCase(),
+                _prefixLower: o._prefixLower !== undefined ? o._prefixLower : keyPrefix.toLowerCase()
             });
         }
         this._indexedObjects = indexed;
+        return indexed;
     }
 
     queryTabs = [
@@ -500,7 +513,7 @@ export default class SfSoqlWorkspace extends LightningElement {
         }
         const seq = ++this._autocompleteSeq;
         return updateSoqlAutocomplete(soql, cursorPos, cursorEnd, {
-            allObjectsList: this._indexedObjects,
+            allObjectsList: this.getIndexedObjects(),
             currentUser: { id: (this.orgInfo && this.orgInfo.userId) || USER_ID, username: this.orgInfo?.username },
             getObjectDescribe: (name) => this.getObjectDescribeFn(name, { useToolingApi: this.useToolingApi }),
             isCurrent: () => seq === this._autocompleteSeq,

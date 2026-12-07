@@ -6,11 +6,16 @@ const OBJECT_SEARCH_DEBOUNCE_MS = 150;
 const FIELD_FILTER_DEBOUNCE_MS = 150;
 const INITIAL_VISIBLE_OBJECTS = 100;
 const VISIBLE_OBJECTS_STEP = 100;
+const INITIAL_VISIBLE_FIELDS = 100;
+const VISIBLE_FIELDS_STEP = 100;
 
 export default class SfMetadataExplorer extends LightningElement {
     _bridgeReady = false;
     _isActiveTab = false;
     _getObjectDescribeFn;
+    _getObjectsCatalogFn = null;
+    _objectsCatalogVersion = 0;
+    _lastCatalogSource = null;
     _allObjectsList = [];
     _indexedObjects = [];
 
@@ -46,12 +51,46 @@ export default class SfMetadataExplorer extends LightningElement {
     }
 
     @api
+    get getObjectsCatalogFn() {
+        return this._getObjectsCatalogFn;
+    }
+    set getObjectsCatalogFn(fn) {
+        this._getObjectsCatalogFn = fn;
+        this.syncCatalogFromProvider();
+    }
+
+    @api
+    get objectsCatalogVersion() {
+        return this._objectsCatalogVersion;
+    }
+    set objectsCatalogVersion(val) {
+        this._objectsCatalogVersion = val || 0;
+        this.syncCatalogFromProvider();
+    }
+
+    syncCatalogFromProvider() {
+        if (typeof this._getObjectsCatalogFn !== 'function') return;
+        const list = this._getObjectsCatalogFn();
+        const nextList = Array.isArray(list) ? list : [];
+        if (nextList === this._lastCatalogSource && this._indexedObjects.length === nextList.length) {
+            return;
+        }
+        this._lastCatalogSource = nextList;
+        this._indexedObjects = nextList;
+        this.hasAnyObjects = nextList.length > 0;
+        this.recomputeFilteredObjects();
+    }
+
+    @api
     get allObjectsList() {
         return this._allObjectsList;
     }
     set allObjectsList(val) {
         const source = Array.isArray(val) ? val : [];
         this._allObjectsList = source;
+        if (typeof this._getObjectsCatalogFn === 'function') {
+            return;
+        }
         const indexed = [];
         for (let i = 0; i < source.length; i++) {
             const o = source[i];
@@ -64,9 +103,9 @@ export default class SfMetadataExplorer extends LightningElement {
                 label,
                 keyPrefix,
                 custom: o.custom === true,
-                _nameLower: name.toLowerCase(),
-                _labelLower: label.toLowerCase(),
-                _prefixLower: keyPrefix.toLowerCase()
+                _nameLower: o._nameLower || name.toLowerCase(),
+                _labelLower: o._labelLower !== undefined ? o._labelLower : label.toLowerCase(),
+                _prefixLower: o._prefixLower !== undefined ? o._prefixLower : keyPrefix.toLowerCase()
             });
         }
         this._indexedObjects = indexed;
@@ -99,9 +138,11 @@ export default class SfMetadataExplorer extends LightningElement {
     totalMatchedObjectsCount = 0;
     hasAnyObjects = false;
     filteredMetaFields = [];
+    totalMatchedFieldsCount = 0;
 
     _describeSeq = 0;
     _visibleObjectsLimit = INITIAL_VISIBLE_OBJECTS;
+    _visibleFieldsLimit = INITIAL_VISIBLE_FIELDS;
     _pendingObjectSearchTerm = '';
     _pendingMetaFieldFilter = '';
     _objectSearchTimer = null;
@@ -197,6 +238,7 @@ export default class SfMetadataExplorer extends LightningElement {
             }
         }
         this._visibleObjectsLimit = INITIAL_VISIBLE_OBJECTS;
+        this._visibleFieldsLimit = INITIAL_VISIBLE_FIELDS;
         if (typeof snapshot.selectedMetaObjectName === 'string' && snapshot.selectedMetaObjectName) {
             const changed = snapshot.selectedMetaObjectName !== this.selectedMetaObjectName;
             this.selectedMetaObjectName = snapshot.selectedMetaObjectName;
@@ -295,23 +337,42 @@ export default class SfMetadataExplorer extends LightningElement {
         const selectedName = this.selectedMetaObjectName;
         const limit = this._visibleObjectsLimit;
 
+        if (!q && !customOnly) {
+            const total = source.length;
+            const maxVisible = Math.min(limit, total);
+            const visible = [];
+            for (let i = 0; i < maxVisible; i++) {
+                const o = source[i];
+                visible.push({
+                    name: o.name,
+                    label: o.label,
+                    keyPrefix: o.keyPrefix,
+                    custom: o.custom,
+                    itemClass: `sidebar-item ${o.name === selectedName ? 'selected' : ''}`
+                });
+            }
+            this.totalMatchedObjectsCount = total;
+            this.filteredObjectsList = visible;
+            return;
+        }
+
         const prefixMatches = [];
         const otherMatches = [];
 
         for (let i = 0; i < source.length; i++) {
             const o = source[i];
+            if (!o || !o.name) continue;
             if (customOnly && !o.custom) continue;
             if (!q) {
                 prefixMatches.push(o);
                 continue;
             }
-            if (o._nameLower.startsWith(q) || o._labelLower.startsWith(q) || (o._prefixLower && o._prefixLower === q)) {
+            const nameLower = o._nameLower ?? String(o.name).toLowerCase();
+            const labelLower = o._labelLower ?? String(o.label || '').toLowerCase();
+            const prefixLower = o._prefixLower ?? String(o.keyPrefix || '').toLowerCase();
+            if (nameLower.startsWith(q) || labelLower.startsWith(q) || (prefixLower && prefixLower === q)) {
                 prefixMatches.push(o);
-            } else if (
-                o._nameLower.includes(q) ||
-                o._labelLower.includes(q) ||
-                (o._prefixLower && o._prefixLower.includes(q))
-            ) {
+            } else if (nameLower.includes(q) || labelLower.includes(q) || (prefixLower && prefixLower.includes(q))) {
                 otherMatches.push(o);
             }
         }
@@ -423,6 +484,7 @@ export default class SfMetadataExplorer extends LightningElement {
                 childRelationships,
                 recordTypes
             };
+            this._visibleFieldsLimit = INITIAL_VISIBLE_FIELDS;
             this.recomputeFilteredMetaFields();
         } catch (err) {
             if (seq === this._describeSeq) {
@@ -505,16 +567,32 @@ export default class SfMetadataExplorer extends LightningElement {
         const next = typeof term === 'string' ? term : '';
         this._pendingMetaFieldFilter = next;
         this.metaFieldFilter = next;
+        this._visibleFieldsLimit = INITIAL_VISIBLE_FIELDS;
         this.recomputeFilteredMetaFields();
+    }
+
+    handleShowMoreFields() {
+        this._visibleFieldsLimit += VISIBLE_FIELDS_STEP;
+        this.recomputeFilteredMetaFields();
+    }
+
+    get hasMoreFilteredFields() {
+        return this.totalMatchedFieldsCount > this.filteredMetaFields.length;
+    }
+
+    get showMoreFieldsLabel() {
+        const remaining = Math.max(0, this.totalMatchedFieldsCount - this.filteredMetaFields.length);
+        return `Show ${Math.min(VISIBLE_FIELDS_STEP, remaining)} more fields (${remaining} remaining)`;
     }
 
     recomputeFilteredMetaFields() {
         if (!this.objectMetadata || !this.objectMetadata.fields) {
+            this.totalMatchedFieldsCount = 0;
             this.filteredMetaFields = [];
             return;
         }
         const q = (this.metaFieldFilter || '').trim().toLowerCase();
-        this.filteredMetaFields = !q
+        const matched = !q
             ? this.objectMetadata.fields
             : this.objectMetadata.fields.filter((f) =>
                   f._searchText
@@ -525,6 +603,8 @@ export default class SfMetadataExplorer extends LightningElement {
                         (f.calculatedFormula && f.calculatedFormula.toLowerCase().includes(q)) ||
                         (f.picklistSummary && f.picklistSummary.toLowerCase().includes(q))
               );
+        this.totalMatchedFieldsCount = matched.length;
+        this.filteredMetaFields = matched.slice(0, this._visibleFieldsLimit);
     }
 
     handleGenerateSoqlFromMetadata() {

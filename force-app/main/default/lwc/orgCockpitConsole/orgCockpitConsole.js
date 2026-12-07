@@ -159,6 +159,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     // Global SObjects catalog & keyPrefix map
     allObjectsList = [];
+    objectsCatalogVersion = 0;
     @track keyPrefixToObjectMap = { ...STANDARD_KEY_PREFIXES };
     describeCache = new Map();
 
@@ -278,6 +279,7 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     _selectedUserVmCache = null;
     _paletteUsersCache = null;
     _filteredDebugLogsCache = null;
+    _railViewModelCache = null;
 
     // Utility Bar / Console Workspace / Window Transition & Handoff state
     _utilityId = null;
@@ -329,6 +331,8 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     boundCometdDisconnect = () => this.cometdDisconnect();
 
     boundGetConsoleRecordTabs = () => this.getConsoleRecordTabs();
+
+    boundGetObjectsCatalog = () => this.allObjectsList;
 
     // =========================================================================
     // LIFECYCLE & WIRES
@@ -1146,13 +1150,35 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
 
     applyGlobalObjectsList(list) {
         const nextPrefixes = { ...this.keyPrefixToObjectMap };
-        list.forEach((o) => {
-            if (o && o.keyPrefix) {
-                nextPrefixes[o.keyPrefix] = o.name;
+        const source = Array.isArray(list) ? list : [];
+        const normalized = [];
+        for (let i = 0; i < source.length; i++) {
+            const o = source[i];
+            if (!o || !o.name) continue;
+            const name = String(o.name);
+            const label = o.label ? String(o.label) : name;
+            const keyPrefix = o.keyPrefix ? String(o.keyPrefix) : '';
+            if (keyPrefix) {
+                nextPrefixes[keyPrefix] = name;
             }
-        });
+            normalized.push({
+                name,
+                label,
+                keyPrefix,
+                custom: o.custom === true,
+                queryable: o.queryable === true,
+                searchable: o.searchable === true,
+                createable: o.createable === true,
+                updateable: o.updateable === true,
+                deletable: o.deletable === true,
+                _nameLower: name.toLowerCase(),
+                _labelLower: label.toLowerCase(),
+                _prefixLower: keyPrefix.toLowerCase()
+            });
+        }
         this.keyPrefixToObjectMap = nextPrefixes;
-        this.allObjectsList = list;
+        this.allObjectsList = normalized;
+        this.objectsCatalogVersion += 1;
     }
 
     async loadGlobalObjectsCatalog() {
@@ -1448,6 +1474,12 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     get isNotTabHealth() {
         return !this.isTabHealth;
     }
+    get isNotTabLogs() {
+        return !this.isTabLogs;
+    }
+    get isNotTabUsers() {
+        return !this.isTabUsers;
+    }
 
     get shouldRenderRecordPane() {
         return Boolean(this.mountedTools.record || this.isTabRecord);
@@ -1466,6 +1498,12 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     }
     get shouldRenderHealthPane() {
         return Boolean(this.mountedTools.health || this.isTabHealth);
+    }
+    get shouldRenderLogsPane() {
+        return Boolean(this.mountedTools.logs || this.isTabLogs);
+    }
+    get shouldRenderUsersPane() {
+        return Boolean(this.mountedTools.users || this.isTabUsers);
     }
 
     get isRailCollapsed() {
@@ -1500,26 +1538,53 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     get railViewModel() {
         const critical = this.orgHealthStatus?.criticalCount || 0;
         const failed = this.orgHealthStatus?.failedAsyncCount || 0;
+        const eventStreamBadgeLabel = this.eventStreamBadgeLabel;
+        const orgHealthBadgeLabel = this.orgHealthBadgeLabel;
+        const orgHealthBadgeClass = this.orgHealthBadgeClass;
+        const cache = this._railViewModelCache;
+        if (
+            cache &&
+            cache.activeTab === this.activeTab &&
+            cache.pinnedToolIds === this.pinnedToolIds &&
+            cache.eventStreamBadgeLabel === eventStreamBadgeLabel &&
+            cache.orgHealthBadgeLabel === orgHealthBadgeLabel &&
+            cache.orgHealthBadgeClass === orgHealthBadgeClass &&
+            cache.critical === critical &&
+            cache.failed === failed
+        ) {
+            return cache.result;
+        }
         const badgesByToolId = {};
-        if (this.eventStreamBadgeLabel) {
+        if (eventStreamBadgeLabel) {
             badgesByToolId.events = {
-                label: this.eventStreamBadgeLabel,
+                label: eventStreamBadgeLabel,
                 pillClass: 'nav-live-pill',
                 dotClass: 'rail-badge-dot live'
             };
         }
-        if (this.orgHealthBadgeLabel) {
+        if (orgHealthBadgeLabel) {
             badgesByToolId.health = {
-                label: this.orgHealthBadgeLabel,
-                pillClass: this.orgHealthBadgeClass,
+                label: orgHealthBadgeLabel,
+                pillClass: orgHealthBadgeClass,
                 dotClass: critical > 0 || failed > 0 ? 'rail-badge-dot critical' : 'rail-badge-dot warn'
             };
         }
-        return buildRailViewModel({
+        const result = buildRailViewModel({
             activeTab: this.activeTab,
             pinnedToolIds: this.pinnedToolIds,
             badgesByToolId
         });
+        this._railViewModelCache = {
+            activeTab: this.activeTab,
+            pinnedToolIds: this.pinnedToolIds,
+            eventStreamBadgeLabel,
+            orgHealthBadgeLabel,
+            orgHealthBadgeClass,
+            critical,
+            failed,
+            result
+        };
+        return result;
     }
 
     get hasPinnedTools() {

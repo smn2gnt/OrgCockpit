@@ -422,4 +422,46 @@ describe('c-sf-soql-workspace', () => {
         expect(simulateDmlFn).toHaveBeenCalledTimes(1);
         expect(el.shadowRoot.querySelector('c-sf-simulation-drawer')).not.toBeNull();
     });
+
+    it('supports getObjectsCatalogFn for SOQL autocomplete without copying via allObjectsList', async () => {
+        jest.useFakeTimers();
+
+        const catalog = [
+            {
+                name: 'Account',
+                label: 'Account',
+                keyPrefix: '001',
+                _nameLower: 'account',
+                _labelLower: 'account',
+                _prefixLower: '001'
+            },
+            {
+                name: 'Asset',
+                label: 'Asset',
+                keyPrefix: '02i',
+                _nameLower: 'asset',
+                _labelLower: 'asset',
+                _prefixLower: '02i'
+            }
+        ];
+
+        const el = createElement('c-sf-soql-workspace', { is: SfSoqlWorkspace });
+        el.bridgeReady = true;
+        el.getObjectsCatalogFn = () => catalog;
+        el.objectsCatalogVersion = 1;
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue({ name: 'Account', fields: [] });
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const textarea = el.shadowRoot.querySelector('textarea.soql-editor');
+        textarea.value = 'SELECT Id FROM Ass';
+        textarea.selectionStart = textarea.value.length;
+        textarea.selectionEnd = textarea.value.length;
+        textarea.dispatchEvent(new CustomEvent('input'));
+
+        jest.advanceTimersByTime(150);
+        await flushPromises();
+
+        expect(el.shadowRoot.textContent).toContain('Asset');
+    });
 });

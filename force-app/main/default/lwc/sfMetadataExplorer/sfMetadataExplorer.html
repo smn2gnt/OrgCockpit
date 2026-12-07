@@ -204,6 +204,11 @@
                                     </template>
                                 </tbody>
                             </table>
+                            <template lwc:if={hasMoreFilteredFields}>
+                                <button type="button" class="sidebar-more-btn" onclick={handleShowMoreFields}>
+                                    {showMoreFieldsLabel}
+                                </button>
+                            </template>
                         </div>
                     </template>
 

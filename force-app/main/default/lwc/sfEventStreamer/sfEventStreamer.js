@@ -46,6 +46,9 @@ const SYSTEM_PAYLOAD_FIELDS = new Set(['attributes', 'ReplayId', 'EventUuid', 'C
 export default class SfEventStreamer extends LightningElement {
     _bridgeReady = false;
     _isActiveTab = false;
+    _getObjectsCatalogFn = null;
+    _objectsCatalogVersion = 0;
+    _lastCatalogSource = null;
     _allObjectsList = [];
     _enabledCdcEntities = [];
     _pushTopics = [];
@@ -100,10 +103,43 @@ export default class SfEventStreamer extends LightningElement {
     }
 
     @api
+    get getObjectsCatalogFn() {
+        return this._getObjectsCatalogFn;
+    }
+    set getObjectsCatalogFn(fn) {
+        this._getObjectsCatalogFn = fn;
+        this.syncCatalogFromProvider();
+    }
+
+    @api
+    get objectsCatalogVersion() {
+        return this._objectsCatalogVersion;
+    }
+    set objectsCatalogVersion(val) {
+        this._objectsCatalogVersion = val || 0;
+        this.syncCatalogFromProvider();
+    }
+
+    syncCatalogFromProvider() {
+        if (typeof this._getObjectsCatalogFn !== 'function') return;
+        const list = this._getObjectsCatalogFn();
+        const nextList = Array.isArray(list) ? list : [];
+        if (nextList === this._lastCatalogSource && this._allObjectsList.length === nextList.length) {
+            return;
+        }
+        this._lastCatalogSource = nextList;
+        this._allObjectsList = nextList;
+        this.rebuildCatalog();
+    }
+
+    @api
     get allObjectsList() {
         return this._allObjectsList;
     }
     set allObjectsList(val) {
+        if (typeof this._getObjectsCatalogFn === 'function') {
+            return;
+        }
         this._allObjectsList = Array.isArray(val) ? val : [];
         this.rebuildCatalog();
     }

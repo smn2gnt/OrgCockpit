@@ -2356,4 +2356,63 @@ describe('c-org-cockpit-console (authorized)', () => {
         );
         expect(palette.shadowRoot.textContent).toContain('ORD-00001');
     });
+
+    it('keeps Debug Logs and Users panes mounted with hidden attribute across tab switches and provides pre-indexed catalog callback', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+
+        setupMockBridge(element, (payload) => {
+            if (payload.path === '/sobjects/') {
+                return {
+                    body: {
+                        sobjects: [
+                            { name: 'Account', label: 'Account', keyPrefix: '001', custom: false, queryable: true },
+                            { name: 'Contact', label: 'Contact', keyPrefix: '003', custom: false, queryable: true }
+                        ]
+                    }
+                };
+            }
+            return undefined;
+        });
+        await flushPromises(10);
+
+        // Initially logs and users panes are not mounted
+        expect(element.shadowRoot.querySelector('[data-tool-component="logs"]')).toBeNull();
+        expect(element.shadowRoot.querySelector('[data-tool-component="users"]')).toBeNull();
+
+        // Visit Logs, then Users, then SOQL
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="logs"]').click();
+        await flushPromises(10);
+        const logsCmp = element.shadowRoot.querySelector('[data-tool-component="logs"]');
+        expect(logsCmp).not.toBeNull();
+        expect(logsCmp.isActiveTab).toBe(true);
+        const logsPane = logsCmp.closest('.tab-pane');
+        expect(logsPane.hasAttribute('hidden')).toBe(false);
+
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="users"]').click();
+        await flushPromises(10);
+        const usersCmp = element.shadowRoot.querySelector('[data-tool-component="users"]');
+        expect(usersCmp).not.toBeNull();
+        expect(logsPane.hasAttribute('hidden')).toBe(true);
+        expect(logsCmp.isActiveTab).toBe(false);
+
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="soql"]').click();
+        await flushPromises(10);
+
+        // Logs and Users remain mounted in the DOM (hidden) and SOQL receives pre-indexed catalog callback
+        expect(element.shadowRoot.querySelector('[data-tool-component="logs"]')).toBe(logsCmp);
+        expect(element.shadowRoot.querySelector('[data-tool-component="users"]')).toBe(usersCmp);
+        expect(usersCmp.closest('.tab-pane').hasAttribute('hidden')).toBe(true);
+
+        const soqlCmp = element.shadowRoot.querySelector('[data-tool-component="soql"]');
+        expect(soqlCmp).not.toBeNull();
+        expect(typeof soqlCmp.getObjectsCatalogFn).toBe('function');
+        const catalog = soqlCmp.getObjectsCatalogFn();
+        expect(catalog).toHaveLength(2);
+        expect(catalog[0]._nameLower).toBe('account');
+        expect(catalog[0]._prefixLower).toBe('001');
+    });
 });
