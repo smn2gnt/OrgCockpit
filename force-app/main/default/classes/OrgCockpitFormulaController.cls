@@ -307,7 +307,7 @@ public with sharing class OrgCockpitFormulaController {
                 'recordId' => String.valueOf(rec.Id),
                 'displayName' => displayName,
                 'referencedValues' => refValues,
-                'value' => evalResult,
+                'value' => toJsonSafeValue(evalResult),
                 'formattedValue' => evalResult == null ? '' : formatValue(evalResult),
                 'isNull' => evalResult == null,
                 'error' => evalErr
@@ -355,6 +355,7 @@ public with sharing class OrgCockpitFormulaController {
         return builder.build();
     }
 
+    @TestVisible
     private static Boolean isReturnTypeMismatchError(String message) {
         if (String.isBlank(message)) {
             return false;
@@ -391,6 +392,7 @@ public with sharing class OrgCockpitFormulaController {
         return metaList;
     }
 
+    @TestVisible
     private static String findDisplayField(Map<String, Schema.SObjectField> fieldsMap) {
         for (Schema.SObjectField sof : fieldsMap.values()) {
             Schema.DescribeFieldResult dfr = sof.getDescribe();
@@ -406,6 +408,7 @@ public with sharing class OrgCockpitFormulaController {
         return 'Id';
     }
 
+    @TestVisible
     private static List<String> expandSelectFieldsForFormulas(
         Schema.SObjectType rootType,
         Map<String, Schema.SObjectField> rootFieldsMap,
@@ -516,6 +519,7 @@ public with sharing class OrgCockpitFormulaController {
         return cols;
     }
 
+    @TestVisible
     private static void addSelectColumn(List<String> cols, Set<String> seen, String fieldPath) {
         if (String.isBlank(fieldPath)) {
             return;
@@ -555,6 +559,7 @@ public with sharing class OrgCockpitFormulaController {
         return relCache.get(sType);
     }
 
+    @TestVisible
     private static void appendAccessibleScalarFields(
         Map<String, Schema.SObjectField> fieldsMap,
         List<String> cols,
@@ -577,6 +582,7 @@ public with sharing class OrgCockpitFormulaController {
         }
     }
 
+    @TestVisible
     private static FormulaEval.FormulaReturnType mapDisplayTypeToFormulaReturnType(Schema.DisplayType dt) {
         if (dt == Schema.DisplayType.BOOLEAN) {
             return FormulaEval.FormulaReturnType.BOOLEAN;
@@ -619,6 +625,7 @@ public with sharing class OrgCockpitFormulaController {
         return cleaned.replaceAll('\\s+', ' ').trim();
     }
 
+    @TestVisible
     private static void applyFieldOverrides(
         SObject rec,
         Map<String, Object> overrides,
@@ -667,6 +674,7 @@ public with sharing class OrgCockpitFormulaController {
         }
     }
 
+    @TestVisible
     private static Object extractFieldPathValue(SObject rec, String path) {
         if (rec == null || String.isBlank(path)) {
             return null;
@@ -685,6 +693,23 @@ public with sharing class OrgCockpitFormulaController {
         return curr != null ? curr.get(parts[parts.size() - 1]) : null;
     }
 
+    private static Object toJsonSafeValue(Object val) {
+        if (
+            val == null ||
+            val instanceof Boolean ||
+            val instanceof Integer ||
+            val instanceof Long ||
+            val instanceof Decimal ||
+            val instanceof Double ||
+            val instanceof String ||
+            val instanceof Id
+        ) {
+            return val;
+        }
+        return formatValue(val);
+    }
+
+    @TestVisible
     private static String formatValue(Object val) {
         if (val == null) {
             return '';

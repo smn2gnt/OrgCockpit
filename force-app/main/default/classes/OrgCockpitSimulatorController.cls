@@ -54,6 +54,7 @@ public with sharing class OrgCockpitSimulatorController {
         'currencyisocode'
     };
 
+    @TestVisible
     private class FieldMeta {
         public String apiName;
         public String label;
@@ -78,6 +79,7 @@ public with sharing class OrgCockpitSimulatorController {
         public Integer emailInvocations;
     }
 
+    @TestVisible
     private class ParentSnapshot {
         public String parentObjectName;
         public String relationshipField;
@@ -89,6 +91,7 @@ public with sharing class OrgCockpitSimulatorController {
         public Map<Id, SObject> afterById;
     }
 
+    @TestVisible
     private class RelatedTargetConfig {
         public String objectApiName;
         public Boolean wantsInsert;
@@ -602,6 +605,7 @@ public with sharing class OrgCockpitSimulatorController {
         return JSON.serialize(responsePayload);
     }
 
+    @TestVisible
     private static List<String> selectQueryFields(
         List<FieldMeta> accessibleFields,
         Set<String> submittedLower,
@@ -646,6 +650,7 @@ public with sharing class OrgCockpitSimulatorController {
         return chosen;
     }
 
+    @TestVisible
     private static Map<Id, SObject> queryRecordsByIds(String objectApiName, List<String> fields, Set<Id> ids) {
         if (ids == null || ids.isEmpty()) {
             return new Map<Id, SObject>();
@@ -850,6 +855,7 @@ public with sharing class OrgCockpitSimulatorController {
         return snapshots;
     }
 
+    @TestVisible
     private static List<Map<String, Object>> buildAffectedRelatedRecords(
         List<ParentSnapshot> parentSnapshots,
         List<Map<String, Object>> targetRelatedRecords
@@ -921,6 +927,7 @@ public with sharing class OrgCockpitSimulatorController {
         return combined;
     }
 
+    @TestVisible
     private static List<RelatedTargetConfig> parseRelatedTargets(Object rawTargetsObj) {
         List<RelatedTargetConfig> configs = new List<RelatedTargetConfig>();
         if (!(rawTargetsObj instanceof List<Object>)) {
@@ -1076,6 +1083,7 @@ public with sharing class OrgCockpitSimulatorController {
         return 'SELECT ' + String.join(cols, ', ') + ' FROM ' + cfg.objectApiName;
     }
 
+    @TestVisible
     private static void captureRelatedBeforeBaselines(
         List<RelatedTargetConfig> targets,
         Datetime windowStart,
@@ -1113,6 +1121,7 @@ public with sharing class OrgCockpitSimulatorController {
         }
     }
 
+    @TestVisible
     private static List<Map<String, Object>> captureRelatedAfterChanges(
         List<RelatedTargetConfig> targets,
         Datetime windowStart,
@@ -1189,6 +1198,7 @@ public with sharing class OrgCockpitSimulatorController {
         return out;
     }
 
+    @TestVisible
     private static Map<String, Object> buildRelatedRecordEntry(
         RelatedTargetConfig cfg,
         SObject rec,
@@ -1238,6 +1248,7 @@ public with sharing class OrgCockpitSimulatorController {
         };
     }
 
+    @TestVisible
     private static List<Map<String, Object>> computeParentRollupDiffs(List<ParentSnapshot> parentSnapshots) {
         List<Map<String, Object>> out = new List<Map<String, Object>>();
         for (ParentSnapshot ps : parentSnapshots) {
@@ -1309,6 +1320,7 @@ public with sharing class OrgCockpitSimulatorController {
         return ids;
     }
 
+    @TestVisible
     private static List<Map<String, Object>> convertErrors(List<Database.Error> errs) {
         List<Map<String, Object>> out = new List<Map<String, Object>>();
         if (errs == null) {
@@ -1324,6 +1336,7 @@ public with sharing class OrgCockpitSimulatorController {
         return out;
     }
 
+    @TestVisible
     private static List<Map<String, Object>> computeRowDiffs(
         String operation,
         String actionLabel,
@@ -1392,6 +1405,7 @@ public with sharing class OrgCockpitSimulatorController {
         return diffs;
     }
 
+    @TestVisible
     private static Boolean valuesEqual(Object a, Object b) {
         if (a == null && b == null) {
             return true;
@@ -1415,6 +1429,7 @@ public with sharing class OrgCockpitSimulatorController {
         return String.valueOf(a) == String.valueOf(b);
     }
 
+    @TestVisible
     private static String formatValue(Object val) {
         if (val == null) {
             return null;
@@ -1477,6 +1492,7 @@ public with sharing class OrgCockpitSimulatorController {
         };
     }
 
+    @TestVisible
     private static List<Map<String, Object>> buildSideEffectWarnings(Map<String, Object> limitsMap) {
         List<Map<String, Object>> warnings = new List<Map<String, Object>>();
         Integer pubImm = Integer.valueOf(((Map<String, Object>) limitsMap.get('publishImmediateDml')).get('used'));
