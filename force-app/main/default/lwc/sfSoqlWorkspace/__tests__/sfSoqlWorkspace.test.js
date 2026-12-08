@@ -88,7 +88,7 @@ describe('c-sf-soql-workspace', () => {
         el.openQuery('SELECT Id, Name FROM Account LIMIT 1', { autoExecute: true });
         await flushPromises();
 
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Grid Inline Edit')
         );
         expect(editBtn.disabled).toBe(true);
@@ -136,7 +136,7 @@ describe('c-sf-soql-workspace', () => {
         el.openQuery('SELECT Id, Name FROM Account LIMIT 2', { autoExecute: true });
         await flushPromises();
 
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Grid Inline Edit')
         );
         editBtn.click();
@@ -216,7 +216,7 @@ describe('c-sf-soql-workspace', () => {
         expect(subtabHandler.mock.calls[0][0].detail).toEqual({ recordId: '0015g00000ABCDEAA5' });
 
         // Grid edit save -> RefreshEvent
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Grid Inline Edit')
         );
         editBtn.click();
@@ -393,7 +393,7 @@ describe('c-sf-soql-workspace', () => {
         el.openQuery('SELECT Id, Name FROM Account LIMIT 5', { autoExecute: true });
         await flushPromises(10);
 
-        const fpToggle = el.shadowRoot.querySelector('lightning-button[data-action="toggle-soql-formula-playground"]');
+        const fpToggle = el.shadowRoot.querySelector('button[data-action="toggle-soql-formula-playground"]');
         expect(fpToggle).not.toBeNull();
         fpToggle.click();
         await flushPromises(8);
@@ -403,7 +403,7 @@ describe('c-sf-soql-workspace', () => {
         expect(pg.soqlRecordIds).toEqual(['0015g00000ABCDEAA5']);
 
         // Toggle grid inline edit, modify Name cell, and simulate grid edits
-        const gridEditChip = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const gridEditChip = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Grid Inline Edit')
         );
         gridEditChip.click();

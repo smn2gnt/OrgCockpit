@@ -2,8 +2,8 @@
     <div class="devtools-body">
         <!-- 1. Top Org Health Bar, Sub-Navigation & KPI Strip -->
         <div class="panel-card">
-            <div class="toolbar-row slds-m-bottom_small">
-                <div class="toolbar-group">
+            <div class="oc-toolbar slds-m-bottom_small">
+                <div class="oc-segmented" role="tablist" aria-label="Org Health Sections">
                     <button
                         type="button"
                         class={sectionLimitsTabClass}
@@ -36,7 +36,7 @@
                     </button>
                 </div>
 
-                <div class="toolbar-group">
+                <div class="oc-toolbar-group">
                     <template lwc:if={lastRefreshedLabel}>
                         <span class="mono slds-text-color_weak">Updated: {lastRefreshedLabel}</span>
                     </template>
@@ -144,16 +144,14 @@
                                 oninput={handleCriticalThresholdChange}
                             />%
                         </label>
-                        <lightning-button
-                            label="Export CSV"
-                            icon-name="utility:spread"
-                            onclick={handleExportLimitsCsv}
-                        ></lightning-button>
-                        <lightning-button
-                            label="Export JSON"
+                        <c-sf-action-menu
+                            label="Export"
                             icon-name="utility:download"
-                            onclick={handleExportLimitsJson}
-                        ></lightning-button>
+                            adaptive-label
+                            data-action="limits-export-menu"
+                            items={limitsExportMenuItems}
+                            onselect={handleLimitsExportMenuSelect}
+                        ></c-sf-action-menu>
                     </div>
                 </div>
 

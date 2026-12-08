@@ -378,12 +378,14 @@ describe('c-org-cockpit-console (authorized)', () => {
             Array.from(element.shadowRoot.querySelectorAll('lightning-button')).find(
                 (b) => b.label === label || b.getAttribute('label') === label
             );
-        findBtn('Hide Log List').click();
+        element.shadowRoot.querySelector('button[data-action="toggle-log-sidebar"]').click();
         await flushPromises();
         expect(element.shadowRoot.querySelector('.split-layout.sidebar-collapsed')).not.toBeNull();
 
         // Open Paste Log drawer and visualise pasted log
-        findBtn('Paste Log').click();
+        element.shadowRoot
+            .querySelector('c-sf-action-menu[data-action="log-import-menu"]')
+            .dispatchEvent(new CustomEvent('select', { detail: { id: 'paste-log' } }));
         await flushPromises();
         const pasteEditor = element.shadowRoot.querySelector('textarea.log-paste-editor');
         expect(pasteEditor).not.toBeNull();
@@ -954,9 +956,9 @@ describe('c-org-cockpit-console (authorized)', () => {
         const metaCmp = element.shadowRoot.querySelector('[data-tool-component="metadata"]');
         await metaCmp.selectObject('Order_Created__e');
         await flushPromises();
-        Array.from(metaCmp.shadowRoot.querySelectorAll('lightning-button'))
-            .find((b) => b.label === 'Stream / Publish Event')
-            .click();
+        metaCmp.shadowRoot
+            .querySelector('c-sf-action-menu[data-action="metadata-actions-menu"]')
+            .dispatchEvent(new CustomEvent('select', { detail: { id: 'open-events' } }));
         await flushPromises(10);
         expect(element.shadowRoot.querySelector('button.nav-tab[data-tab="events"].active')).not.toBeNull();
 

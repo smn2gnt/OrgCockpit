@@ -539,7 +539,7 @@ export default class SfEventStreamer extends LightningElement {
     get categoryTabs() {
         return CATEGORY_TABS.map((t) => ({
             ...t,
-            chipClass: `filter-chip ${this.channelCategory === t.key ? 'active' : ''}`
+            chipClass: `oc-seg-item ${this.channelCategory === t.key ? 'active' : ''}`
         }));
     }
 

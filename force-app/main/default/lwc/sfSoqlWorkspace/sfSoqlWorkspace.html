@@ -22,28 +22,32 @@
             </div>
 
             <!-- 2. Saved Queries & History Toolbar -->
-            <div class="toolbar-row slds-m-bottom_small">
-                <div class="toolbar-group">
-                    <span class="type-badge">Detected Object: {detectedQueryObjectLabel}</span>
-                    <lightning-button
-                        label="Fields(ALL) -> Expand"
-                        title="Replaces FIELDS(ALL) or inserts all accessible fields on the FROM SObject"
-                        onclick={handleExpandFieldsAllMacro}
+            <div class="oc-toolbar slds-m-bottom_x-small">
+                <div class="oc-toolbar-group">
+                    <span class="type-badge">{detectedQueryObjectLabel}</span>
+                    <c-sf-action-menu
+                        label="Macros"
+                        icon-name="utility:magicwand"
+                        adaptive-label
+                        data-action="soql-macro-menu"
+                        items={soqlMacroMenuItems}
+                        onselect={handleSoqlMacroMenuSelect}
+                    ></c-sf-action-menu>
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
+                        onclick={handleFormatSoql}
+                        title="Format SOQL"
+                        data-action="format-soql"
                     >
-                    </lightning-button>
-                    <lightning-button
-                        label="Select All Custom (__c)"
-                        title="Inserts all custom (__c) fields on the FROM SObject"
-                        onclick={handleInsertAllCustomFieldsMacro}
-                    >
-                    </lightning-button>
-                    <lightning-button label="Format SOQL" icon-name="utility:richtextindent" onclick={handleFormatSoql}>
-                    </lightning-button>
+                        <lightning-icon icon-name="utility:richtextindent" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Format</span>
+                    </button>
                 </div>
 
-                <div class="toolbar-group">
-                    <select class="inline-input" style="width: 210px" onchange={handleSelectSavedQuery}>
-                        <option value="">&#9733; Saved Queries ({savedQueries.length})</option>
+                <div class="oc-toolbar-group">
+                    <select class="inline-input oc-input-flex-sm" onchange={handleSelectSavedQuery}>
+                        <option value="">&#9733; Saved ({savedQueries.length})</option>
                         <template for:each={savedQueries} for:item="sq">
                             <option key={sq.id} value={sq.query}>{sq.label}</option>
                         </template>
@@ -51,15 +55,20 @@
                     <input
                         type="text"
                         class="inline-input"
-                        style="width: 145px"
-                        placeholder="Label to save..."
+                        style="width: 125px"
+                        placeholder="Save as..."
                         value={saveQueryLabelInput}
                         oninput={handleSaveQueryLabelChange}
                     />
-                    <button class="icon-btn" onclick={handleSaveNamedQuery} title="Save current query to Saved Queries">
+                    <button
+                        type="button"
+                        class="oc-btn"
+                        onclick={handleSaveNamedQuery}
+                        title="Save current query to Saved Queries"
+                    >
                         &#9733; Save
                     </button>
-                    <select class="inline-input" style="width: 210px" onchange={handleSelectHistoryQuery}>
+                    <select class="inline-input oc-input-flex-sm" onchange={handleSelectHistoryQuery}>
                         <option value="">&#128337; History ({queryHistory.length})</option>
                         <template for:each={queryHistory} for:item="hq">
                             <option key={hq.id} value={hq.query}>{hq.preview}</option>
@@ -120,39 +129,47 @@
             </div>
 
             <!-- 5. Execution Bar & Export Actions -->
-            <div class="toolbar-row slds-m-top_small">
-                <div class="toolbar-group">
+            <div class="oc-toolbar slds-m-top_small">
+                <div class="oc-toolbar-group">
                     <lightning-button
-                        label="Run Export"
+                        label="Run"
                         variant="brand"
                         icon-name="utility:play"
                         onclick={handleExecuteQuery}
                         disabled={isRunningQuery}
-                    >
-                    </lightning-button>
-                    <lightning-button
-                        label="Query Plan"
-                        icon-name="utility:metrics"
-                        onclick={handleRunQueryPlan}
-                        disabled={isRunningQuery}
-                        title="Analyze SOQL selectivity, index usage, and table scan cost via REST ?explain="
+                        title="Run Export (Ctrl+Enter)"
                     >
                     </lightning-button>
                     <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
+                        onclick={handleRunQueryPlan}
+                        disabled={isRunningQuery}
+                        title="Analyze SOQL selectivity, index usage, and table scan cost via REST ?explain="
+                        data-action="query-plan"
+                    >
+                        <lightning-icon icon-name="utility:metrics" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Plan</span>
+                    </button>
+                    <span class="oc-toolbar-divider" aria-hidden="true"></span>
+                    <button
+                        type="button"
                         class={chipQueryAllClass}
                         onclick={handleToggleQueryAll}
                         title="Include Deleted and Archived records (/queryAll)"
                     >
-                        Deleted/Archived (queryAll)
+                        queryAll
                     </button>
                     <button
+                        type="button"
                         class={chipToolingQueryClass}
                         onclick={handleToggleToolingQuery}
                         title="Execute against Tooling API (/tooling/query)"
                     >
-                        Tooling API
+                        Tooling
                     </button>
                     <button
+                        type="button"
                         class={chipSoslModeClass}
                         onclick={handleToggleSoslMode}
                         title="Execute as SOSL Search (/search/?q=FIND...)"
@@ -160,80 +177,81 @@
                         SOSL
                     </button>
                     <button
+                        type="button"
                         class={chipAutoFetchAllClass}
                         onclick={handleToggleAutoFetchAll}
                         title="Automatically fetch all pagination batches up to the max row cap"
                     >
-                        Auto-Fetch All Pages
+                        Auto-Fetch
                     </button>
                 </div>
 
-                <div class="toolbar-group">
+                <div class="oc-toolbar-group">
                     <template lwc:if={canStopBatchFetch}>
                         <lightning-button label="Stop" variant="destructive" onclick={handleStopBatchFetch}>
                         </lightning-button>
                     </template>
                     <template lwc:if={hasNextRecordsUrl}>
-                        <lightning-button
-                            label="Load Next Batch"
-                            icon-name="utility:forward"
+                        <button
+                            type="button"
+                            class="oc-btn"
                             onclick={handleLoadNextBatch}
                             disabled={isRunningQuery}
+                            title="Load Next Batch"
                         >
-                        </lightning-button>
-                        <lightning-button
-                            label="Fetch All Remaining"
-                            icon-name="utility:skip_forward"
+                            <lightning-icon icon-name="utility:forward" size="xx-small"></lightning-icon>
+                            <span>Next Batch</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn"
                             onclick={handleFetchAllRemainingBatches}
                             disabled={isRunningQuery}
+                            title="Fetch All Remaining Batches"
                         >
-                        </lightning-button>
+                            <lightning-icon icon-name="utility:skip_forward" size="xx-small"></lightning-icon>
+                            <span>Fetch All</span>
+                        </button>
                     </template>
                     <template lwc:if={hasQueryResults}>
                         <button
+                            type="button"
                             class={chipGridEditModeClass}
                             onclick={handleToggleGridInlineEdit}
                             disabled={readOnlyMode}
                             title="Toggle inline editing in results grid"
                         >
                             <lightning-icon icon-name="utility:edit" size="xx-small"></lightning-icon>
-                            &nbsp;{gridInlineEditLabel}
+                            <span>{gridInlineEditLabel}</span>
                         </button>
-                        <button class={chipColumnFiltersClass} onclick={handleToggleColumnFilters}>
-                            Column Filters
+                        <button
+                            type="button"
+                            class={chipColumnFiltersClass}
+                            onclick={handleToggleColumnFilters}
+                            title="Toggle Column Filters"
+                        >
+                            Filters
                         </button>
                         <template lwc:if={canOpenFormulaPlayground}>
-                            <lightning-button
-                                label={formulaPlaygroundBtnLabel}
-                                icon-name="utility:formula"
+                            <button
+                                type="button"
+                                class="oc-btn oc-adaptive-btn"
                                 data-action="toggle-soql-formula-playground"
                                 onclick={handleToggleFormulaPlayground}
-                            ></lightning-button>
+                                title={formulaPlaygroundBtnLabel}
+                            >
+                                <lightning-icon icon-name="utility:formula" size="xx-small"></lightning-icon>
+                                <span class="oc-adaptive-label">Formula</span>
+                            </button>
                         </template>
-                        <lightning-button-group>
-                            <lightning-button
-                                label="Copy Excel"
-                                onclick={handleCopyQueryTable}
-                                title="Copy tab-separated rows for pasting directly into Excel"
-                            ></lightning-button>
-                            <lightning-button
-                                label="Copy CSV"
-                                onclick={handleCopyQueryCsv}
-                                title="Copy CSV to clipboard"
-                            ></lightning-button>
-                            <lightning-button
-                                label="Copy JSON"
-                                onclick={handleCopyQueryJson}
-                                title="Copy JSON to clipboard"
-                            ></lightning-button>
-                            <lightning-button label="Download CSV" onclick={handleExportQueryCsv}></lightning-button>
-                            <lightning-button label="Download JSON" onclick={handleExportQueryJson}></lightning-button>
-                            <lightning-button
-                                label="Send to Data Import"
-                                icon-name="utility:upload"
-                                onclick={handleSendQueryResultsToImport}
-                            ></lightning-button>
-                        </lightning-button-group>
+                        <c-sf-action-menu
+                            label="Export"
+                            icon-name="utility:download"
+                            adaptive-label
+                            data-action="soql-export-menu"
+                            items={soqlExportMenuItems}
+                            onselect={handleSoqlExportMenuSelect}
+                        ></c-sf-action-menu>
                     </template>
                 </div>
             </div>

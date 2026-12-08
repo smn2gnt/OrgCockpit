@@ -1,8 +1,8 @@
 <template>
     <div class="devtools-body">
         <div class="panel-card">
-            <div class="toolbar-row">
-                <div class="toolbar-group">
+            <div class="oc-toolbar">
+                <div class="oc-toolbar-group" style="flex: 1 1 300px">
                     <lightning-input
                         type="text"
                         label="Record ID (15 or 18 chars)"
@@ -10,75 +10,84 @@
                         placeholder="Enter Record ID (e.g. 001..., 006..., a0B...)"
                         value={inspectRecordIdInput}
                         onchange={handleRecordIdInputChange}
-                        style="width: 280px"
+                        class="oc-input-flex"
                     >
                     </lightning-input>
                     <lightning-button
-                        label="Inspect All Fields"
+                        label="Inspect"
                         variant="brand"
                         icon-name="utility:preview"
                         onclick={handleInspectRecordClick}
                         disabled={isInspectingRecord}
+                        title="Inspect All Fields"
                     >
                     </lightning-button>
                     <template lwc:if={inspectedRecordId}>
-                        <lightning-button
-                            label="Open Standard Page"
-                            icon-name="utility:new_window"
-                            onclick={handleOpenStandardRecord}
-                        >
-                        </lightning-button>
-                        <template lwc:if={isConsoleNavigation}>
-                            <lightning-button
-                                label="Open Subtab"
-                                icon-name="utility:add"
-                                data-action="open-current-subtab"
-                                onclick={handleOpenCurrentSubtab}
-                            >
-                            </lightning-button>
-                        </template>
-                        <lightning-button
-                            label="Refresh"
-                            icon-name="utility:refresh"
+                        <button
+                            type="button"
+                            class="oc-btn oc-btn-icon"
                             onclick={handleInspectRecordClick}
+                            title="Refresh Record Fields"
+                            aria-label="Refresh Record Fields"
+                            data-action="refresh-record"
                         >
-                        </lightning-button>
+                            <lightning-icon icon-name="utility:refresh" size="xx-small"></lightning-icon>
+                        </button>
                     </template>
-                    <template lwc:if={isConsoleNavigation}>
-                        <lightning-button
-                            label="Diff Console Tabs"
-                            icon-name="utility:side_list"
-                            data-action="diff-console-tabs"
-                            onclick={handleOpenConsoleTabsDiff}
-                        >
-                        </lightning-button>
+                    <template lwc:if={hasRecordActionsMenu}>
+                        <c-sf-action-menu
+                            label="Actions"
+                            icon-name="utility:threedots"
+                            adaptive-label
+                            data-action="record-actions-menu"
+                            items={recordActionsMenuItems}
+                            onselect={handleRecordActionsMenuSelect}
+                        ></c-sf-action-menu>
                     </template>
                 </div>
 
-                <!-- Quick Record Finder by Object + Name -->
-                <div class="toolbar-group">
-                    <lightning-input
-                        type="text"
-                        variant="label-hidden"
-                        placeholder="Object API Name (e.g. Account)"
-                        value={recordFinderObject}
-                        onchange={handleRecordFinderObjectChange}
-                        style="width: 170px"
+                <div class="oc-toolbar-group">
+                    <button
+                        type="button"
+                        class={recordFinderToggleClass}
+                        onclick={handleToggleRecordFinder}
+                        title="Find record by Object and Name"
+                        aria-expanded={showRecordFinderDrawer}
+                        data-action="toggle-record-finder"
                     >
-                    </lightning-input>
-                    <lightning-input
-                        type="search"
-                        variant="label-hidden"
-                        placeholder="Find record by Name..."
-                        value={recordFinderTerm}
-                        onchange={handleRecordFinderTermChange}
-                        style="width: 210px"
-                    >
-                    </lightning-input>
-                    <lightning-button label="Find" icon-name="utility:search" onclick={handleFindRecords}>
-                    </lightning-button>
+                        <lightning-icon icon-name="utility:search" size="xx-small"></lightning-icon>
+                        <span>Find</span>
+                    </button>
                 </div>
             </div>
+
+            <!-- Collapsible Quick Record Finder by Object + Name -->
+            <template lwc:if={showRecordFinderDrawer}>
+                <div class="oc-collapsible-drawer">
+                    <div class="oc-toolbar-group">
+                        <lightning-input
+                            type="text"
+                            variant="label-hidden"
+                            placeholder="Object API Name (e.g. Account)"
+                            value={recordFinderObject}
+                            onchange={handleRecordFinderObjectChange}
+                            class="oc-input-flex-sm"
+                        >
+                        </lightning-input>
+                        <lightning-input
+                            type="search"
+                            variant="label-hidden"
+                            placeholder="Find record by Name..."
+                            value={recordFinderTerm}
+                            onchange={handleRecordFinderTermChange}
+                            class="oc-input-flex"
+                        >
+                        </lightning-input>
+                        <lightning-button label="Find" icon-name="utility:search" onclick={handleFindRecords}>
+                        </lightning-button>
+                    </div>
+                </div>
+            </template>
 
             <template lwc:if={hasRecordFinderResults}>
                 <div class="slds-m-top_small field-chip-cloud">
@@ -278,8 +287,14 @@
                             >
                                 Hide Both Null
                             </button>
-                            <button type="button" class="icon-btn" onclick={handleExportDiffCsv}>Diff CSV</button>
-                            <button type="button" class="icon-btn" onclick={handleExportDiffJson}>Diff JSON</button>
+                            <c-sf-action-menu
+                                label="Export"
+                                icon-name="utility:download"
+                                adaptive-label
+                                data-action="diff-export-menu"
+                                items={diffExportMenuItems}
+                                onselect={handleDiffExportMenuSelect}
+                            ></c-sf-action-menu>
                         </div>
                     </div>
 
@@ -327,8 +342,8 @@
 
         <template lwc:if={hasInspectedRecord}>
             <div class="panel-card">
-                <div class="toolbar-row slds-m-bottom_small">
-                    <div class="toolbar-group">
+                <div class="oc-toolbar slds-m-bottom_x-small">
+                    <div class="oc-toolbar-group">
                         <span class="type-badge">{inspectedObjectName}</span>
                         <strong>{inspectedObjectLabel}</strong>
                         <span class="mono">ID: {inspectedRecordId}</span>
@@ -336,54 +351,70 @@
                             ({filteredRecordFields.length} of {allRecordFields.length} fields shown)
                         </span>
                     </div>
-                    <div class="toolbar-group">
-                        <lightning-button
-                            label={formulaPlaygroundBtnLabel}
-                            icon-name="utility:formula"
+                    <div class="oc-toolbar-group">
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
                             data-action="toggle-formula-playground"
                             onclick={handleToggleFormulaPlayground}
+                            title={formulaPlaygroundBtnLabel}
                         >
-                        </lightning-button>
-                        <lightning-button
-                            label="Query This Record in Data Export"
-                            icon-name="utility:database"
+                            <lightning-icon icon-name="utility:formula" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Formula</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
+                            data-action="jump-to-soql"
                             onclick={handleJumpToSoqlForInspected}
+                            title="Query This Record in Data Export (SOQL)"
                         >
-                        </lightning-button>
-                        <lightning-button
-                            label="Export JSON"
+                            <lightning-icon icon-name="utility:database" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">SOQL</span>
+                        </button>
+                        <c-sf-action-menu
+                            label="Export"
                             icon-name="utility:download"
-                            onclick={handleExportRecordJson}
-                        >
-                        </lightning-button>
-                        <lightning-button label="Export CSV" icon-name="utility:spread" onclick={handleExportRecordCsv}>
-                        </lightning-button>
+                            adaptive-label
+                            data-action="record-export-menu"
+                            items={recordExportMenuItems}
+                            onselect={handleRecordExportMenuSelect}
+                        ></c-sf-action-menu>
                     </div>
                 </div>
 
-                <div class="toolbar-row">
-                    <div class="toolbar-group">
+                <div class="oc-toolbar">
+                    <div class="oc-toolbar-group" style="flex: 1 1 100%">
                         <lightning-input
                             type="search"
                             variant="label-hidden"
                             placeholder="Filter by Field Label, API Name, Value, or Data Type..."
                             value={recordFieldSearch}
                             onchange={handleRecordFieldSearchChange}
-                            style="width: 340px"
+                            class="oc-input-flex-lg"
                         >
                         </lightning-input>
-                        <button class={chipHideNullsClass} onclick={handleToggleHideNulls}>Hide Null / Blank</button>
-                        <button class={chipCustomOnlyClass} onclick={handleToggleCustomOnly}>Custom Only (__c)</button>
-                        <button class={chipFormulaOnlyClass} onclick={handleToggleFormulaOnly}>Formulas Only</button>
-                        <button class={chipEditableOnlyClass} onclick={handleToggleEditableOnly}>Editable Only</button>
+                        <button type="button" class={chipHideNullsClass} onclick={handleToggleHideNulls}>
+                            Non-Null
+                        </button>
+                        <button type="button" class={chipCustomOnlyClass} onclick={handleToggleCustomOnly}>
+                            Custom (__c)
+                        </button>
+                        <button type="button" class={chipFormulaOnlyClass} onclick={handleToggleFormulaOnly}>
+                            Formulas
+                        </button>
+                        <button type="button" class={chipEditableOnlyClass} onclick={handleToggleEditableOnly}>
+                            Editable
+                        </button>
                         <button
+                            type="button"
                             class={chipInlineEditModeClass}
                             onclick={handleToggleInlineEditMode}
                             disabled={readOnlyMode}
                             title="Toggle inline field editing"
                         >
                             <lightning-icon icon-name="utility:edit" size="xx-small"></lightning-icon>
-                            &nbsp;{inlineEditModeLabel}
+                            <span>{inlineEditModeLabel}</span>
                         </button>
                     </div>
                 </div>

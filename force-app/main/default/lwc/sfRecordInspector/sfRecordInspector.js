@@ -442,24 +442,112 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
         return result;
     }
 
+    isRecordFinderOpen = false;
+
+    get recordFinderToggleClass() {
+        return `oc-btn ${this.isRecordFinderOpen || this.hasRecordFinderResults ? 'active' : ''}`;
+    }
+
+    get showRecordFinderDrawer() {
+        return this.isRecordFinderOpen || this.hasRecordFinderResults;
+    }
+
+    get hasRecordActionsMenu() {
+        return Boolean(this.inspectedRecordId || this.isConsoleNavigation);
+    }
+
+    get recordActionsMenuItems() {
+        const items = [];
+        if (this.inspectedRecordId) {
+            items.push({
+                id: 'open-standard',
+                label: 'Open Standard Page',
+                iconName: 'utility:new_window'
+            });
+            if (this.isConsoleNavigation) {
+                items.push({
+                    id: 'open-subtab',
+                    label: 'Open Subtab',
+                    iconName: 'utility:add'
+                });
+            }
+        }
+        if (this.isConsoleNavigation) {
+            items.push({
+                id: 'diff-console-tabs',
+                label: 'Diff Console Tabs',
+                iconName: 'utility:side_list',
+                dividerBefore: items.length > 0
+            });
+        }
+        return items;
+    }
+
+    get recordExportMenuItems() {
+        return [
+            { id: 'export-json', label: 'Export JSON', iconName: 'utility:download' },
+            { id: 'export-csv', label: 'Export CSV', iconName: 'utility:spread' }
+        ];
+    }
+
+    get diffExportMenuItems() {
+        return [
+            { id: 'diff-csv', label: 'Export Diff CSV', iconName: 'utility:spread' },
+            { id: 'diff-json', label: 'Export Diff JSON', iconName: 'utility:download' }
+        ];
+    }
+
+    handleToggleRecordFinder() {
+        this.isRecordFinderOpen = !this.isRecordFinderOpen;
+    }
+
+    handleRecordActionsMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'open-standard') {
+            this.handleOpenStandardRecord();
+        } else if (actionId === 'open-subtab') {
+            this.handleOpenCurrentSubtab();
+        } else if (actionId === 'diff-console-tabs') {
+            this.handleOpenConsoleTabsDiff();
+        }
+    }
+
+    handleRecordExportMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'export-json') {
+            this.handleExportRecordJson();
+        } else if (actionId === 'export-csv') {
+            this.handleExportRecordCsv();
+        }
+    }
+
+    handleDiffExportMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'diff-csv') {
+            this.handleExportDiffCsv();
+        } else if (actionId === 'diff-json') {
+            this.handleExportDiffJson();
+        }
+    }
+
     get chipHideNullsClass() {
-        return `filter-chip ${this.hideNullFields ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.hideNullFields ? 'active' : ''}`;
     }
 
     get chipCustomOnlyClass() {
-        return `filter-chip ${this.customFieldsOnly ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.customFieldsOnly ? 'active' : ''}`;
     }
 
     get chipFormulaOnlyClass() {
-        return `filter-chip ${this.formulaFieldsOnly ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.formulaFieldsOnly ? 'active' : ''}`;
     }
 
     get chipEditableOnlyClass() {
-        return `filter-chip ${this.editableFieldsOnly ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.editableFieldsOnly ? 'active' : ''}`;
     }
 
     get chipInlineEditModeClass() {
-        return `filter-chip ${!this.readOnlyMode && this.inlineEditMode ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${!this.readOnlyMode && this.inlineEditMode ? 'active' : ''}`;
     }
 
     get inlineEditModeLabel() {

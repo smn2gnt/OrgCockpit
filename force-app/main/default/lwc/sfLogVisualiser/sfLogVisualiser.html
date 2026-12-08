@@ -43,13 +43,17 @@
                         <p class="summary-subtitle">{logSubtitleParts}</p>
                     </div>
 
-                    <div class="toolbar-group">
-                        <lightning-button
-                            label="Download .log"
-                            icon-name="utility:download"
+                    <div class="oc-toolbar-group">
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
                             onclick={handleDownloadClick}
+                            title="Download .log"
+                            data-action="download-log"
                         >
-                        </lightning-button>
+                            <lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Download .log</span>
+                        </button>
                     </div>
                 </div>
 
@@ -189,11 +193,38 @@
                                 class="compact-search"
                             >
                             </lightning-input>
-                            <lightning-button label="Zoom In" icon-name="utility:zoomin" onclick={handleZoomIn}>
-                            </lightning-button>
-                            <lightning-button label="Zoom Out" icon-name="utility:zoomout" onclick={handleZoomOut}>
-                            </lightning-button>
-                            <lightning-button label="Reset" onclick={handleResetZoom}></lightning-button>
+                            <div class="oc-segmented" role="group" aria-label="Timeline Zoom Controls">
+                                <button
+                                    type="button"
+                                    class="oc-seg-item"
+                                    onclick={handleZoomIn}
+                                    title="Zoom In"
+                                    aria-label="Zoom In"
+                                    data-action="zoom-in"
+                                >
+                                    <lightning-icon icon-name="utility:zoomin" size="xx-small"></lightning-icon>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="oc-seg-item"
+                                    onclick={handleZoomOut}
+                                    title="Zoom Out"
+                                    aria-label="Zoom Out"
+                                    data-action="zoom-out"
+                                >
+                                    <lightning-icon icon-name="utility:zoomout" size="xx-small"></lightning-icon>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="oc-seg-item"
+                                    onclick={handleResetZoom}
+                                    title="Reset Zoom"
+                                    aria-label="Reset Zoom"
+                                    data-action="zoom-reset"
+                                >
+                                    Reset
+                                </button>
+                            </div>
                         </div>
                     </div>
 

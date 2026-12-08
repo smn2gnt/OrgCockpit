@@ -1,0 +1,284 @@
+/* Shared compact IDE-style toolbar system and container-query adaptation */
+
+.devtools-body {
+    container-type: inline-size;
+    container-name: oc-workspace;
+}
+
+.oc-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem 0.6rem;
+}
+
+.oc-toolbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.oc-toolbar-divider {
+    width: 1px;
+    height: 18px;
+    background: var(--sfdt-border-strong, #cbd5e1);
+    margin: 0 0.15rem;
+    flex-shrink: 0;
+}
+
+/* Compact IDE-style buttons */
+.oc-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.32rem;
+    height: 28px;
+    padding: 0 0.58rem;
+    border-radius: 6px;
+    border: 1px solid var(--sfdt-border-strong, #cbd5e1);
+    background: var(--sfdt-bg-subtle, #f8fafc);
+    color: var(--sfdt-text-body, #1e293b);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background 0.12s ease,
+        border-color 0.12s ease,
+        color 0.12s ease;
+}
+
+.oc-btn:hover:not(:disabled) {
+    background: var(--sfdt-bg-hover, #f0f7ff);
+    border-color: var(--sfdt-border-brand, #0176d3);
+    color: var(--sfdt-text-brand, #0176d3);
+}
+
+.oc-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.oc-btn.oc-btn-primary {
+    background: #0176d3;
+    border-color: #0176d3;
+    color: #ffffff;
+}
+
+.oc-btn.oc-btn-primary:hover:not(:disabled) {
+    background: #014486;
+    border-color: #014486;
+    color: #ffffff;
+}
+
+.oc-btn.oc-btn-subtle {
+    background: transparent;
+    border-color: transparent;
+    color: var(--sfdt-text-secondary, #334155);
+}
+
+.oc-btn.oc-btn-subtle:hover:not(:disabled) {
+    background: var(--sfdt-bg-muted, #f1f5f9);
+    border-color: var(--sfdt-border-subtle, #e2e8f0);
+    color: var(--sfdt-text-primary, #0f172a);
+}
+
+.oc-btn.oc-btn-danger {
+    color: var(--sfdt-danger-text, #991b1b);
+    border-color: var(--sfdt-danger-border-soft, #fca5a5);
+    background: var(--sfdt-danger-soft-bg, #fef2f2);
+}
+
+.oc-btn.oc-btn-danger:hover:not(:disabled) {
+    border-color: var(--sfdt-danger-border, #f87171);
+    background: var(--sfdt-danger-bg, #fee2e2);
+}
+
+.oc-btn.oc-btn-icon {
+    width: 28px;
+    padding: 0;
+}
+
+.oc-btn.active,
+.oc-btn-toggle.active {
+    background: #0176d3;
+    border-color: #0176d3;
+    color: #ffffff;
+}
+
+.oc-btn.active:hover:not(:disabled),
+.oc-btn-toggle.active:hover:not(:disabled) {
+    background: #014486;
+    border-color: #014486;
+    color: #ffffff;
+}
+
+.oc-btn.danger.active,
+.oc-btn-toggle.danger.active {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+
+.oc-btn lightning-icon {
+    --sds-c-icon-color-foreground-default: currentColor;
+    --lwc-colorTextIconDefault: currentColor;
+}
+
+/* Connected segmented control for mutually exclusive modes */
+.oc-segmented {
+    display: inline-flex;
+    align-items: stretch;
+    border: 1px solid var(--sfdt-border-strong, #cbd5e1);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--sfdt-bg-subtle, #f8fafc);
+    height: 28px;
+}
+
+.oc-seg-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.28rem;
+    padding: 0 0.58rem;
+    border: none;
+    border-right: 1px solid var(--sfdt-border-subtle, #e2e8f0);
+    background: transparent;
+    color: var(--sfdt-text-secondary, #334155);
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+}
+
+.oc-seg-item:last-child {
+    border-right: none;
+}
+
+.oc-seg-item:hover:not(:disabled):not(.active) {
+    background: var(--sfdt-bg-hover, #f0f7ff);
+    color: var(--sfdt-text-brand, #0176d3);
+}
+
+.oc-seg-item.active {
+    background: #0176d3;
+    color: #ffffff;
+}
+
+.oc-seg-item.danger.active {
+    background: #dc2626;
+    color: #ffffff;
+}
+
+.oc-seg-item:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.oc-seg-item lightning-icon {
+    --sds-c-icon-color-foreground-default: currentColor;
+    --lwc-colorTextIconDefault: currentColor;
+}
+
+/* Collapsible drawer summary pill */
+.oc-summary-badge {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.1rem 0.38rem;
+    border-radius: 4px;
+    background: var(--sfdt-bg-muted, #f1f5f9);
+    color: var(--sfdt-text-secondary, #334155);
+    border: 1px solid var(--sfdt-border-subtle, #e2e8f0);
+}
+
+.oc-btn.active .oc-summary-badge {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.3);
+}
+
+.oc-collapsible-drawer {
+    margin-top: 0.55rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--sfdt-border-subtle, #e2e8f0);
+}
+
+/* Flex-friendly inputs replacing fixed inline pixel widths */
+.oc-input-flex {
+    flex: 1 1 170px;
+    min-width: 120px;
+    max-width: 320px;
+}
+
+.oc-input-flex-sm {
+    flex: 0 1 160px;
+    min-width: 110px;
+    max-width: 220px;
+}
+
+.oc-input-flex-lg {
+    flex: 1 1 220px;
+    min-width: 150px;
+    max-width: 400px;
+}
+
+.oc-field-label-cap {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--sfdt-text-muted, #64748b);
+    white-space: nowrap;
+}
+
+/* Container-query adaptive rules (works in narrow Utility Bar popups) */
+@container oc-workspace (max-width: 920px) {
+    .panel-card {
+        padding: 0.65rem 0.75rem;
+    }
+
+    .oc-adaptive-label {
+        display: none;
+    }
+
+    .oc-btn.oc-adaptive-btn {
+        padding: 0 0.42rem;
+    }
+
+    .oc-toolbar {
+        gap: 0.38rem 0.5rem;
+    }
+
+    .oc-toolbar-group {
+        gap: 0.3rem;
+    }
+}
+
+@container oc-workspace (max-width: 660px) {
+    .devtools-body {
+        padding: 0.55rem;
+        gap: 0.6rem;
+    }
+
+    .panel-card {
+        padding: 0.55rem 0.65rem;
+    }
+
+    .oc-seg-item {
+        padding: 0 0.44rem;
+        font-size: 0.71rem;
+    }
+
+    .oc-btn {
+        padding: 0 0.44rem;
+        font-size: 0.72rem;
+    }
+}

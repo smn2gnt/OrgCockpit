@@ -22,8 +22,8 @@
         </div>
 
         <!-- Target Scope & Options -->
-        <div class="toolbar-row slds-m-bottom_small">
-            <div class="toolbar-group">
+        <div class="oc-toolbar slds-m-bottom_small">
+            <div class="oc-segmented" role="group" aria-label="Formula Evaluation Scope">
                 <template lwc:if={hasCurrentRecordContext}>
                     <button
                         type="button"
@@ -45,7 +45,7 @@
                     </button>
                 </template>
                 <button type="button" class={chipTargetSoqlClass} data-mode="soql" onclick={handleTargetModeChange}>
-                    Batch SOQL Query
+                    Batch SOQL
                 </button>
                 <button
                     type="button"
@@ -53,11 +53,11 @@
                     data-mode="manualRecord"
                     onclick={handleTargetModeChange}
                 >
-                    Single Record ID
+                    Record ID
                 </button>
             </div>
 
-            <div class="toolbar-group">
+            <div class="oc-toolbar-group">
                 <select
                     class="inline-input fp-return-select"
                     aria-label="Formula Return Type"
@@ -90,11 +90,10 @@
         </div>
 
         <template lwc:if={isTargetManualRecordMode}>
-            <div class="toolbar-group slds-m-bottom_small">
+            <div class="oc-toolbar-group slds-m-bottom_small">
                 <input
                     type="text"
-                    class="inline-input"
-                    style="width: 280px"
+                    class="inline-input oc-input-flex"
                     placeholder="Enter 15 or 18-char Record ID..."
                     value={manualRecordIdInput}
                     oninput={handleManualRecordIdChange}

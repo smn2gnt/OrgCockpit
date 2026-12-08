@@ -66,7 +66,7 @@ describe('c-sf-record-inspector', () => {
         expect(el.shadowRoot.textContent).toContain('0015g00000ABCDEAA5');
 
         // Enable inline edit and modify Name
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Inline Edit')
         );
         editBtn.click();
@@ -109,7 +109,7 @@ describe('c-sf-record-inspector', () => {
         await el.inspect('0015g00000ABCDEAA5');
         await flushPromises();
 
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Inline Edit')
         );
         expect(editBtn.disabled).toBe(true);
@@ -133,6 +133,11 @@ describe('c-sf-record-inspector', () => {
         el.bridgeReady = true;
         el.restRequestFn = restRequestFn;
         document.body.appendChild(el);
+        await flushPromises();
+
+        const finderToggle = el.shadowRoot.querySelector('button[data-action="toggle-record-finder"]');
+        expect(finderToggle).not.toBeNull();
+        finderToggle.click();
         await flushPromises();
 
         const inputs = el.shadowRoot.querySelectorAll('lightning-input');
@@ -217,10 +222,11 @@ describe('c-sf-record-inspector', () => {
             label: 'Jane Admin'
         });
 
-        // Toolbar Open Subtab button dispatches opensubtab for current record
-        const toolbarSubtabBtn = el.shadowRoot.querySelector('lightning-button[data-action="open-current-subtab"]');
-        expect(toolbarSubtabBtn).not.toBeNull();
-        toolbarSubtabBtn.click();
+        // Toolbar Actions menu -> Open Subtab dispatches opensubtab for current record
+        const actionsMenu = el.shadowRoot.querySelector('c-sf-action-menu[data-action="record-actions-menu"]');
+        expect(actionsMenu).not.toBeNull();
+        actionsMenu.dispatchEvent(new CustomEvent('select', { detail: { id: 'open-subtab' } }));
+        await flushPromises();
         expect(subtabHandler).toHaveBeenCalledTimes(2);
         expect(subtabHandler.mock.calls[1][0].detail).toEqual({
             recordId: '0015g00000ABCDEAA5',
@@ -228,7 +234,7 @@ describe('c-sf-record-inspector', () => {
         });
 
         // Inline edit + save dispatches RefreshEvent & recordsmodified
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Inline Edit')
         );
         editBtn.click();
@@ -291,9 +297,9 @@ describe('c-sf-record-inspector', () => {
         document.body.appendChild(el);
         await flushPromises();
 
-        const diffBtn = el.shadowRoot.querySelector('lightning-button[data-action="diff-console-tabs"]');
-        expect(diffBtn).not.toBeNull();
-        diffBtn.click();
+        const actionsMenu = el.shadowRoot.querySelector('c-sf-action-menu[data-action="record-actions-menu"]');
+        expect(actionsMenu).not.toBeNull();
+        actionsMenu.dispatchEvent(new CustomEvent('select', { detail: { id: 'diff-console-tabs' } }));
         await flushPromises(12);
 
         // Changed Only is active by default: Id, Name, Active__c changed (3 rows); Industry is same
@@ -434,7 +440,7 @@ describe('c-sf-record-inspector', () => {
         await flushPromises(8);
 
         // Enable inline edit & modify Name
-        const editChip = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editChip = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Inline Edit')
         );
         editChip.click();
@@ -507,7 +513,7 @@ describe('c-sf-record-inspector', () => {
         await el.inspect('0015g00000ABCDEAA5');
         await flushPromises();
 
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Inline Edit')
         );
         editBtn.click();
@@ -576,7 +582,7 @@ describe('c-sf-record-inspector', () => {
         await el.inspect('0015g00000ABCDEAA5');
         await flushPromises();
 
-        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const editBtn = Array.from(el.shadowRoot.querySelectorAll('button.oc-btn-toggle')).find((b) =>
             b.textContent.includes('Inline Edit')
         );
         editBtn.click();

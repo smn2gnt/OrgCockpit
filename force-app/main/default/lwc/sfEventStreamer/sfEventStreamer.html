@@ -2,34 +2,46 @@
     <div class="devtools-body">
         <!-- 1. Subscription Control Bar -->
         <div class="panel-card">
-            <div class="toolbar-row slds-m-bottom_small">
-                <div class="toolbar-group">
+            <div class="oc-toolbar slds-m-bottom_small">
+                <div class="oc-toolbar-group">
                     <span class={empStatusBadgeClass}>{empStatusBadgeLabel}</span>
-                    <template for:each={categoryTabs} for:item="cat">
-                        <button
-                            key={cat.key}
-                            type="button"
-                            class={cat.chipClass}
-                            data-category={cat.key}
-                            onclick={handleSelectCategory}
-                        >
-                            {cat.label}
-                        </button>
-                    </template>
+                    <div class="oc-segmented" role="tablist" aria-label="Event Channel Categories">
+                        <template for:each={categoryTabs} for:item="cat">
+                            <button
+                                key={cat.key}
+                                type="button"
+                                class={cat.chipClass}
+                                data-category={cat.key}
+                                onclick={handleSelectCategory}
+                            >
+                                {cat.label}
+                            </button>
+                        </template>
+                    </div>
                 </div>
 
-                <div class="toolbar-group">
-                    <lightning-button
-                        label="Refresh Catalog"
-                        icon-name="utility:refresh"
+                <div class="oc-toolbar-group">
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
                         onclick={handleRefreshCatalog}
                         disabled={isLoadingCatalog}
-                    ></lightning-button>
-                    <lightning-button
-                        label="Open Publisher"
-                        icon-name="utility:send"
+                        title="Refresh Discovery Catalog"
+                        data-action="refresh-catalog"
+                    >
+                        <lightning-icon icon-name="utility:refresh" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Refresh</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
                         onclick={handleOpenPublisherPanel}
-                    ></lightning-button>
+                        title="Open Event Publisher"
+                        data-action="open-publisher"
+                    >
+                        <lightning-icon icon-name="utility:send" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Publisher</span>
+                    </button>
                 </div>
             </div>
 
@@ -146,24 +158,34 @@
         <div class="streamer-split-layout">
             <!-- LEFT: Live Event Stream + Filtering -->
             <div class="panel-card stream-pane">
-                <div class="toolbar-row slds-m-bottom_x-small">
-                    <div class="toolbar-group">
+                <div class="oc-toolbar slds-m-bottom_x-small">
+                    <div class="oc-toolbar-group">
                         <lightning-button
                             label={pauseToggleLabel}
                             variant={pauseToggleVariant}
                             icon-name={pauseToggleIcon}
                             onclick={handleTogglePause}
                         ></lightning-button>
-                        <lightning-button
-                            label="Clear"
-                            icon-name="utility:clear"
+                        <button
+                            type="button"
+                            class="oc-btn oc-btn-icon"
                             onclick={handleClearEvents}
-                        ></lightning-button>
-                        <lightning-button
-                            label="Export JSON"
-                            icon-name="utility:download"
+                            title="Clear Events"
+                            aria-label="Clear Events"
+                            data-action="clear-events"
+                        >
+                            <lightning-icon icon-name="utility:clear" size="xx-small"></lightning-icon>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
                             onclick={handleExportStreamJson}
-                        ></lightning-button>
+                            title="Export Stream JSON"
+                            data-action="export-stream-json"
+                        >
+                            <lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Export JSON</span>
+                        </button>
                     </div>
                     <span class="mono slds-text-color_weak">{streamCountLabel}</span>
                 </div>

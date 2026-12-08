@@ -193,16 +193,16 @@ export default class SfFormulaPlayground extends LightningElement {
     }
 
     get chipTargetRecordClass() {
-        return `filter-chip ${this.isTargetRecordMode ? 'active' : ''}`;
+        return `oc-seg-item ${this.isTargetRecordMode ? 'active' : ''}`;
     }
     get chipTargetRecordIdsClass() {
-        return `filter-chip ${this.isTargetRecordIdsMode ? 'active' : ''}`;
+        return `oc-seg-item ${this.isTargetRecordIdsMode ? 'active' : ''}`;
     }
     get chipTargetSoqlClass() {
-        return `filter-chip ${this.isTargetSoqlMode ? 'active' : ''}`;
+        return `oc-seg-item ${this.isTargetSoqlMode ? 'active' : ''}`;
     }
     get chipTargetManualRecordClass() {
-        return `filter-chip ${this.isTargetManualRecordMode ? 'active' : ''}`;
+        return `oc-seg-item ${this.isTargetManualRecordMode ? 'active' : ''}`;
     }
 
     get formulaCharCount() {

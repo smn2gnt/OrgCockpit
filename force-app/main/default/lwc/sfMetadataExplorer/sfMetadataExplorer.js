@@ -513,17 +513,44 @@ export default class SfMetadataExplorer extends LightningElement {
         return this.metaSubTab === 'formula';
     }
 
+    get metadataActionsMenuItems() {
+        const items = [
+            { id: 'open-import', label: 'Open in Data Import', iconName: 'utility:upload' },
+            { id: 'export-csv', label: 'Export Data Dictionary (CSV)', iconName: 'utility:spread' }
+        ];
+        if (this.canStreamInEventsTab) {
+            items.push({
+                id: 'open-events',
+                label: this.openEventsButtonLabel,
+                iconName: 'utility:broadcast',
+                dividerBefore: true
+            });
+        }
+        return items;
+    }
+
+    handleMetadataActionsMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'open-import') {
+            this.handleOpenImportFromMetadata();
+        } else if (actionId === 'export-csv') {
+            this.handleExportMetadataCsv();
+        } else if (actionId === 'open-events') {
+            this.handleOpenEventsFromMetadata();
+        }
+    }
+
     get metaSubFieldsClass() {
-        return `filter-chip ${this.isMetaSubFields ? 'active' : ''}`;
+        return `oc-seg-item ${this.isMetaSubFields ? 'active' : ''}`;
     }
     get metaSubChildrenClass() {
-        return `filter-chip ${this.isMetaSubChildren ? 'active' : ''}`;
+        return `oc-seg-item ${this.isMetaSubChildren ? 'active' : ''}`;
     }
     get metaSubRecordTypesClass() {
-        return `filter-chip ${this.isMetaSubRecordTypes ? 'active' : ''}`;
+        return `oc-seg-item ${this.isMetaSubRecordTypes ? 'active' : ''}`;
     }
     get metaSubFormulaClass() {
-        return `filter-chip ${this.isMetaSubFormula ? 'active' : ''}`;
+        return `oc-seg-item ${this.isMetaSubFormula ? 'active' : ''}`;
     }
 
     handleMetaSubTabChange(event) {

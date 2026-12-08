@@ -1,0 +1,202 @@
+:host {
+    display: inline-block;
+    position: relative;
+}
+
+.oc-menu-wrap {
+    position: relative;
+    display: inline-flex;
+}
+
+.oc-menu-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    height: 28px;
+    padding: 0 0.55rem;
+    border-radius: 6px;
+    border: 1px solid var(--sfdt-border-strong, #cbd5e1);
+    background: var(--sfdt-bg-subtle, #f8fafc);
+    color: var(--sfdt-text-body, #1e293b);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background 0.12s ease,
+        border-color 0.12s ease,
+        color 0.12s ease;
+}
+
+.oc-menu-trigger:hover:not(:disabled),
+.oc-menu-trigger.is-open {
+    background: var(--sfdt-bg-hover, #f0f7ff);
+    border-color: var(--sfdt-border-brand, #0176d3);
+    color: var(--sfdt-text-brand, #0176d3);
+}
+
+.oc-menu-trigger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.oc-menu-trigger-icon-only {
+    width: 28px;
+    padding: 0;
+}
+
+.oc-menu-trigger-subtle {
+    background: transparent;
+    border-color: transparent;
+}
+
+.oc-menu-trigger-primary {
+    background: #0176d3;
+    border-color: #0176d3;
+    color: #ffffff;
+}
+
+.oc-menu-trigger-primary:hover:not(:disabled),
+.oc-menu-trigger-primary.is-open {
+    background: #014486;
+    border-color: #014486;
+    color: #ffffff;
+}
+
+.oc-menu-trigger lightning-icon {
+    --sds-c-icon-color-foreground-default: currentColor;
+    --lwc-colorTextIconDefault: currentColor;
+}
+
+.oc-menu-caret {
+    font-size: 0.65rem;
+    opacity: 0.75;
+    margin-left: -0.05rem;
+}
+
+.oc-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: transparent;
+}
+
+.oc-menu-panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    min-width: 195px;
+    max-width: 280px;
+    padding: 0.3rem;
+    border-radius: 8px;
+    border: 1px solid var(--sfdt-border-strong, #cbd5e1);
+    background: var(--sfdt-bg-surface, #ffffff);
+    box-shadow: var(--sfdt-shadow-popover, 0 16px 36px rgba(15, 23, 42, 0.24));
+    z-index: 95;
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+}
+
+.oc-menu-panel-right {
+    right: 0;
+}
+
+.oc-menu-panel-left {
+    left: 0;
+}
+
+.oc-menu-divider {
+    height: 1px;
+    background: var(--sfdt-border-subtle, #e2e8f0);
+    margin: 0.2rem 0.25rem;
+}
+
+.oc-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.42rem 0.55rem;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--sfdt-text-body, #1e293b);
+    font-size: 0.76rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.1s ease;
+}
+
+.oc-menu-item:hover:not(:disabled) {
+    background: var(--sfdt-bg-hover, #f0f7ff);
+    color: var(--sfdt-text-brand, #0176d3);
+}
+
+.oc-menu-item.is-active {
+    background: var(--sfdt-bg-selected, #e0f2fe);
+    color: var(--sfdt-text-brand-strong, #032d60);
+    font-weight: 600;
+}
+
+.oc-menu-item.is-danger {
+    color: var(--sfdt-danger-text, #991b1b);
+}
+
+.oc-menu-item.is-danger:hover:not(:disabled) {
+    background: var(--sfdt-danger-soft-bg, #fef2f2);
+}
+
+.oc-menu-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.oc-menu-item-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+}
+
+.oc-menu-item-icon {
+    flex-shrink: 0;
+    --sds-c-icon-color-foreground-default: currentColor;
+    --lwc-colorTextIconDefault: currentColor;
+}
+
+.oc-menu-item-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.oc-menu-item-label {
+    line-height: 1.25;
+}
+
+.oc-menu-item-desc {
+    font-size: 0.68rem;
+    color: var(--sfdt-text-muted, #64748b);
+    line-height: 1.25;
+    margin-top: 0.1rem;
+}
+
+.oc-menu-check {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--sfdt-text-brand, #0176d3);
+}
+
+@container oc-workspace (max-width: 920px) {
+    .oc-menu-adaptive .oc-adaptive-label {
+        display: none;
+    }
+
+    .oc-menu-adaptive {
+        padding: 0 0.42rem;
+    }
+}

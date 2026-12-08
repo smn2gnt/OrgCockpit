@@ -68,8 +68,9 @@ describe('c-sf-metadata-explorer', () => {
         el.addEventListener('openimport', importHandler);
 
         const buttons = Array.from(el.shadowRoot.querySelectorAll('lightning-button'));
-        buttons.find((b) => b.label === 'Open in Data Export (SOQL)').click();
-        buttons.find((b) => b.label === 'Open in Data Import').click();
+        buttons.find((b) => b.label === 'SOQL').click();
+        const actionsMenu = el.shadowRoot.querySelector('c-sf-action-menu[data-action="metadata-actions-menu"]');
+        actionsMenu.dispatchEvent(new CustomEvent('select', { detail: { id: 'open-import' } }));
 
         expect(queryHandler).toHaveBeenCalledTimes(1);
         expect(queryHandler.mock.calls[0][0].detail.query).toContain('FROM Contact');
@@ -221,14 +222,14 @@ describe('c-sf-metadata-explorer', () => {
         expect(rows[0].textContent).toContain('LastName');
 
         // Switch away to Child Relationships and back to Fields -> field filter input retains value
-        const childrenTab = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
-            b.textContent.includes('Child Relationships')
+        const childrenTab = Array.from(el.shadowRoot.querySelectorAll('button.oc-seg-item')).find((b) =>
+            b.textContent.includes('Child Rels')
         );
         childrenTab.click();
         await flushPromises();
         expect(el.shadowRoot.querySelector('.meta-field-filter-input')).toBeNull();
 
-        const fieldsTab = Array.from(el.shadowRoot.querySelectorAll('button.filter-chip')).find((b) =>
+        const fieldsTab = Array.from(el.shadowRoot.querySelectorAll('button.oc-seg-item')).find((b) =>
             b.textContent.includes('Fields')
         );
         fieldsTab.click();

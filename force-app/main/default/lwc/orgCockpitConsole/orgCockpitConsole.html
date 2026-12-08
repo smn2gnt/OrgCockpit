@@ -726,34 +726,37 @@
                         <div class="tab-pane" hidden={isNotTabLogs}>
                             <div class="devtools-body">
                                 <div class="panel-card">
-                                    <div class="toolbar-row">
-                                        <div class="toolbar-group">
-                                            <lightning-button
-                                                label={logSidebarToggleLabel}
-                                                icon-name="utility:side_list"
+                                    <div class="oc-toolbar">
+                                        <div class="oc-toolbar-group">
+                                            <button
+                                                type="button"
+                                                class="oc-btn oc-btn-icon"
                                                 onclick={handleToggleLogSidebar}
+                                                title={logSidebarToggleLabel}
+                                                aria-label={logSidebarToggleLabel}
+                                                data-action="toggle-log-sidebar"
                                             >
-                                            </lightning-button>
+                                                <lightning-icon
+                                                    icon-name="utility:side_list"
+                                                    size="xx-small"
+                                                ></lightning-icon>
+                                            </button>
                                             <lightning-button
-                                                label="Refresh Logs"
+                                                label="Refresh"
                                                 variant="brand"
                                                 icon-name="utility:refresh"
                                                 onclick={handleRefreshDebugLogs}
                                                 disabled={isLoadingLogs}
+                                                title="Refresh Logs"
                                             >
                                             </lightning-button>
                                             <lightning-button
-                                                label="Enable 30-Min Debug Trace on My User"
+                                                label="Trace (30m)"
                                                 variant="success"
                                                 icon-name="utility:record"
                                                 onclick={handleEnableMyTraceFlag}
                                                 disabled={isLoadingLogs}
-                                            >
-                                            </lightning-button>
-                                            <lightning-button
-                                                label="Upload .log"
-                                                icon-name="utility:upload"
-                                                onclick={handleTriggerLogFileUpload}
+                                                title="Enable 30-Min Debug Trace on My User"
                                             >
                                             </lightning-button>
                                             <input
@@ -762,12 +765,14 @@
                                                 accept=".log,.txt,text/plain"
                                                 onchange={handleLogFileChange}
                                             />
-                                            <lightning-button
-                                                label="Paste Log"
-                                                icon-name="utility:paste"
-                                                onclick={handleToggleLogPasteDrawer}
-                                            >
-                                            </lightning-button>
+                                            <c-sf-action-menu
+                                                label="Load Log"
+                                                icon-name="utility:upload"
+                                                adaptive-label
+                                                data-action="log-import-menu"
+                                                items={logImportMenuItems}
+                                                onselect={handleLogImportMenuSelect}
+                                            ></c-sf-action-menu>
                                             <lightning-button
                                                 label={exceptionWatchToggleLabel}
                                                 variant={exceptionWatchToggleVariant}
@@ -793,14 +798,14 @@
                                                 </span>
                                             </template>
                                         </div>
-                                        <div class="toolbar-group">
+                                        <div class="oc-toolbar-group">
                                             <lightning-input
                                                 type="search"
                                                 variant="label-hidden"
                                                 placeholder="Filter logs by User, Operation, Status..."
                                                 value={logListFilter}
                                                 onchange={handleLogListFilterChange}
-                                                style="width: 260px"
+                                                class="oc-input-flex"
                                             >
                                             </lightning-input>
                                         </div>

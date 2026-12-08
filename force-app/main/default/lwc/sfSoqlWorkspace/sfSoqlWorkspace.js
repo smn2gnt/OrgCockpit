@@ -697,28 +697,87 @@ export default class SfSoqlWorkspace extends LightningElement {
 
     // --- Query Execution & Query Plan ---
 
+    get soqlMacroMenuItems() {
+        return [
+            {
+                id: 'expand-all',
+                label: 'Expand FIELDS(ALL)',
+                description: 'Insert all accessible fields on FROM SObject',
+                iconName: 'utility:rows'
+            },
+            {
+                id: 'select-custom',
+                label: 'Select All Custom (__c)',
+                description: 'Insert all custom fields on FROM SObject',
+                iconName: 'utility:custom_apps'
+            }
+        ];
+    }
+
+    get soqlExportMenuItems() {
+        return [
+            { id: 'copy-excel', label: 'Copy Excel (TSV)', iconName: 'utility:copy' },
+            { id: 'copy-csv', label: 'Copy CSV', iconName: 'utility:copy' },
+            { id: 'copy-json', label: 'Copy JSON', iconName: 'utility:copy' },
+            { id: 'download-csv', label: 'Download CSV', iconName: 'utility:spread', dividerBefore: true },
+            { id: 'download-json', label: 'Download JSON', iconName: 'utility:download' },
+            {
+                id: 'send-to-import',
+                label: 'Send to Data Import',
+                iconName: 'utility:upload',
+                dividerBefore: true
+            }
+        ];
+    }
+
+    handleSoqlMacroMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'expand-all') {
+            this.handleExpandFieldsAllMacro();
+        } else if (actionId === 'select-custom') {
+            this.handleInsertAllCustomFieldsMacro();
+        }
+    }
+
+    handleSoqlExportMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'copy-excel') {
+            this.handleCopyQueryTable();
+        } else if (actionId === 'copy-csv') {
+            this.handleCopyQueryCsv();
+        } else if (actionId === 'copy-json') {
+            this.handleCopyQueryJson();
+        } else if (actionId === 'download-csv') {
+            this.handleExportQueryCsv();
+        } else if (actionId === 'download-json') {
+            this.handleExportQueryJson();
+        } else if (actionId === 'send-to-import') {
+            this.handleSendQueryResultsToImport();
+        }
+    }
+
     get chipQueryAllClass() {
-        return `filter-chip ${this.includeDeletedRecords ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.includeDeletedRecords ? 'active' : ''}`;
     }
 
     get chipToolingQueryClass() {
-        return `filter-chip ${this.useToolingApi ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.useToolingApi ? 'active' : ''}`;
     }
 
     get chipSoslModeClass() {
-        return `filter-chip ${this.isSoslMode ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.isSoslMode ? 'active' : ''}`;
     }
 
     get chipAutoFetchAllClass() {
-        return `filter-chip ${this.autoFetchAll ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.autoFetchAll ? 'active' : ''}`;
     }
 
     get chipGridEditModeClass() {
-        return `filter-chip ${!this.readOnlyMode && this.gridInlineEditMode ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${!this.readOnlyMode && this.gridInlineEditMode ? 'active' : ''}`;
     }
 
     get chipColumnFiltersClass() {
-        return `filter-chip ${this.showColumnFilters ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.showColumnFilters ? 'active' : ''}`;
     }
 
     get gridInlineEditLabel() {

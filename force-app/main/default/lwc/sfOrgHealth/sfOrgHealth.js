@@ -522,14 +522,30 @@ export default class SfOrgHealth extends LightningElement {
         return this.activeSection === 'scheduled';
     }
 
+    get limitsExportMenuItems() {
+        return [
+            { id: 'export-csv', label: 'Export CSV', iconName: 'utility:spread' },
+            { id: 'export-json', label: 'Export JSON', iconName: 'utility:download' }
+        ];
+    }
+
+    handleLimitsExportMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'export-csv') {
+            this.handleExportLimitsCsv();
+        } else if (actionId === 'export-json') {
+            this.handleExportLimitsJson();
+        }
+    }
+
     get sectionLimitsTabClass() {
-        return `subview-tab ${this.isSectionLimits ? 'active' : ''}`;
+        return `oc-seg-item ${this.isSectionLimits ? 'active' : ''}`;
     }
     get sectionAsyncTabClass() {
-        return `subview-tab ${this.isSectionAsync ? 'active' : ''}`;
+        return `oc-seg-item ${this.isSectionAsync ? 'active' : ''}`;
     }
     get sectionScheduledTabClass() {
-        return `subview-tab ${this.isSectionScheduled ? 'active' : ''}`;
+        return `oc-seg-item ${this.isSectionScheduled ? 'active' : ''}`;
     }
 
     get limitsTabLabel() {

@@ -254,7 +254,7 @@ describe('c-sf-event-streamer', () => {
         expect(el.shadowRoot.querySelector('.error-banner').textContent).toContain('403::Handshake error');
 
         // Clear events
-        findButton(el.shadowRoot, 'Clear').click();
+        el.shadowRoot.querySelector('button[data-action="clear-events"]').click();
         await flushPromises();
         expect(el.shadowRoot.querySelectorAll('.stream-row')).toHaveLength(0);
 

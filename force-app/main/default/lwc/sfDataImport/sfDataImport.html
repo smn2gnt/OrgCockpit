@@ -2,23 +2,45 @@
     <div class="devtools-body">
         <!-- 1. Configuration & Options Card -->
         <div class="panel-card">
-            <div class="toolbar-row slds-m-bottom_small">
-                <div class="toolbar-group">
-                    <span class="slds-text-title_caps">Action</span>
-                    <button class={chipImportInsertClass} data-action="insert" onclick={handleImportActionChange}>
-                        Insert
-                    </button>
-                    <button class={chipImportUpdateClass} data-action="update" onclick={handleImportActionChange}>
-                        Update
-                    </button>
-                    <button class={chipImportUpsertClass} data-action="upsert" onclick={handleImportActionChange}>
-                        Upsert
-                    </button>
-                    <button class={chipImportDeleteClass} data-action="delete" onclick={handleImportActionChange}>
-                        Delete
-                    </button>
+            <div class="oc-toolbar">
+                <div class="oc-toolbar-group">
+                    <span class="oc-field-label-cap">Action</span>
+                    <div class="oc-segmented" role="group" aria-label="Import Action">
+                        <button
+                            type="button"
+                            class={chipImportInsertClass}
+                            data-action="insert"
+                            onclick={handleImportActionChange}
+                        >
+                            Insert
+                        </button>
+                        <button
+                            type="button"
+                            class={chipImportUpdateClass}
+                            data-action="update"
+                            onclick={handleImportActionChange}
+                        >
+                            Update
+                        </button>
+                        <button
+                            type="button"
+                            class={chipImportUpsertClass}
+                            data-action="upsert"
+                            onclick={handleImportActionChange}
+                        >
+                            Upsert
+                        </button>
+                        <button
+                            type="button"
+                            class={chipImportDeleteClass}
+                            data-action="delete"
+                            onclick={handleImportActionChange}
+                        >
+                            Delete
+                        </button>
+                    </div>
 
-                    <span class="slds-text-title_caps slds-m-left_small">Object</span>
+                    <span class="oc-field-label-cap slds-m-left_xx-small">Object</span>
                     <div class="import-object-picker">
                         <input
                             type="text"
@@ -58,6 +80,7 @@
                     </template>
                     <template lwc:if={importDetectedObjectSuggestion}>
                         <button
+                            type="button"
                             class="icon-btn"
                             onclick={handleApplyDetectedImportObject}
                             title="Switch to the SObject detected from your pasted data"
@@ -67,8 +90,8 @@
                     </template>
 
                     <template lwc:if={isImportUpsert}>
-                        <span class="slds-text-title_caps slds-m-left_small">External ID</span>
-                        <select class="inline-input" style="width: 220px" onchange={handleImportExternalIdChange}>
+                        <span class="oc-field-label-cap slds-m-left_xx-small">External ID</span>
+                        <select class="inline-input oc-input-flex-sm" onchange={handleImportExternalIdChange}>
                             <template for:each={importExternalIdOptions} for:item="ext">
                                 <option key={ext.name} value={ext.name} selected={ext.selected}>{ext.label}</option>
                             </template>
@@ -76,139 +99,208 @@
                     </template>
                 </div>
 
-                <div class="toolbar-group">
-                    <lightning-button
-                        label="Insert Template"
+                <div class="oc-toolbar-group">
+                    <c-sf-action-menu
+                        label="Templates"
                         icon-name="utility:insert_template"
-                        onclick={handleGenerateImportTemplate}
-                    ></lightning-button>
-                    <lightning-button
-                        label="Template CSV"
-                        icon-name="utility:download"
-                        onclick={handleDownloadImportTemplate}
-                    ></lightning-button>
-                    <lightning-button
-                        label="Clear"
-                        icon-name="utility:clear"
+                        adaptive-label
+                        data-action="import-template-menu"
+                        items={importTemplateMenuItems}
+                        onselect={handleImportTemplateMenuSelect}
+                    ></c-sf-action-menu>
+                    <button
+                        type="button"
+                        class="oc-btn oc-btn-icon"
                         onclick={handleClearImportData}
-                    ></lightning-button>
+                        title="Clear Import Data"
+                        aria-label="Clear Import Data"
+                        data-action="clear-import-data"
+                    >
+                        <lightning-icon icon-name="utility:clear" size="xx-small"></lightning-icon>
+                    </button>
+                    <button
+                        type="button"
+                        class={importOptionsToggleClass}
+                        onclick={handleToggleImportOptions}
+                        aria-expanded={isImportOptionsOpen}
+                        title="Configure API Mode, Batch Size, Concurrency, and Write Options"
+                        data-action="toggle-import-options"
+                    >
+                        <lightning-icon icon-name="utility:settings" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Options</span>
+                        <span class="oc-summary-badge">{importOptionsSummaryLabel}</span>
+                    </button>
                 </div>
             </div>
 
-            <div class="toolbar-row">
-                <div class="toolbar-group">
-                    <span class="slds-text-title_caps">API Mode</span>
-                    <button class={chipImportRestModeClass} data-mode="rest" onclick={handleImportApiModeChange}>
-                        REST Collections
-                    </button>
-                    <button class={chipImportBulkModeClass} data-mode="bulk" onclick={handleImportApiModeChange}>
-                        Bulk API 2.0
-                    </button>
+            <template lwc:if={isImportOptionsOpen}>
+                <div class="oc-collapsible-drawer">
+                    <div class="oc-toolbar">
+                        <div class="oc-toolbar-group">
+                            <span class="oc-field-label-cap">API Mode</span>
+                            <div class="oc-segmented" role="group" aria-label="Import API Mode">
+                                <button
+                                    type="button"
+                                    class={chipImportRestModeClass}
+                                    data-mode="rest"
+                                    onclick={handleImportApiModeChange}
+                                >
+                                    REST Collections
+                                </button>
+                                <button
+                                    type="button"
+                                    class={chipImportBulkModeClass}
+                                    data-mode="bulk"
+                                    onclick={handleImportApiModeChange}
+                                >
+                                    Bulk API 2.0
+                                </button>
+                            </div>
 
-                    <template lwc:if={isImportRestMode}>
-                        <span class="slds-text-color_weak" style="font-size: 0.75rem">Batch</span>
-                        <input
-                            type="number"
-                            class="inline-input"
-                            style="width: 72px; min-width: 72px"
-                            min="1"
-                            max="200"
-                            value={importBatchSize}
-                            onchange={handleImportBatchSizeChange}
-                        />
-                        <select
-                            class="inline-input"
-                            style="width: 110px; min-width: 110px"
-                            onchange={handleImportConcurrencyChange}
-                        >
-                            <template for:each={importConcurrencyOptions} for:item="copt">
-                                <option key={copt.value} value={copt.value} selected={copt.selected}>
-                                    {copt.label}
-                                </option>
+                            <template lwc:if={isImportRestMode}>
+                                <span class="slds-text-color_weak" style="font-size: 0.75rem">Batch</span>
+                                <input
+                                    type="number"
+                                    class="inline-input"
+                                    style="width: 68px; min-width: 68px"
+                                    min="1"
+                                    max="200"
+                                    value={importBatchSize}
+                                    onchange={handleImportBatchSizeChange}
+                                />
+                                <select
+                                    class="inline-input"
+                                    style="width: 105px; min-width: 105px"
+                                    onchange={handleImportConcurrencyChange}
+                                >
+                                    <template for:each={importConcurrencyOptions} for:item="copt">
+                                        <option key={copt.value} value={copt.value} selected={copt.selected}>
+                                            {copt.label}
+                                        </option>
+                                    </template>
+                                </select>
+                                <button
+                                    type="button"
+                                    class={chipImportAllOrNoneClass}
+                                    onclick={handleToggleImportAllOrNone}
+                                    title="Roll back each batch of up to 200 records if any row fails"
+                                >
+                                    All-or-None
+                                </button>
                             </template>
-                        </select>
-                        <button
-                            class={chipImportAllOrNoneClass}
-                            onclick={handleToggleImportAllOrNone}
-                            title="Roll back each batch of up to 200 records if any row fails"
-                        >
-                            All-or-None
-                        </button>
-                    </template>
-                    <template lwc:if={isImportBulkMode}>
-                        <span class="type-badge">Bulk API 2.0 (/jobs/ingest) • LF CSV • Async</span>
-                    </template>
-                </div>
+                            <template lwc:if={isImportBulkMode}>
+                                <span class="type-badge">Bulk API 2.0 (/jobs/ingest) • LF CSV • Async</span>
+                            </template>
+                        </div>
 
-                <template lwc:if={showImportWriteOptions}>
-                    <div class="toolbar-group">
-                        <button
-                            class={chipImportBlankAsNullClass}
-                            onclick={handleToggleImportBlankAsNull}
-                            title="Treat empty CSV/Excel cells as explicit null instead of ignoring them"
-                        >
-                            Blank Cells -&gt; Null
-                        </button>
-                        <select class="inline-input" style="width: 230px" onchange={handleImportAssignRuleModeChange}>
-                            <template for:each={importAssignRuleModeOptions} for:item="aropt">
-                                <option key={aropt.value} value={aropt.value} selected={aropt.selected}>
-                                    {aropt.label}
-                                </option>
-                            </template>
-                        </select>
-                        <template lwc:if={isImportAssignRuleIdMode}>
-                            <input
-                                type="text"
-                                class="inline-input"
-                                style="width: 185px"
-                                placeholder="15/18-char Rule ID"
-                                value={importAssignRuleId}
-                                onchange={handleImportAssignRuleIdChange}
-                            />
-                        </template>
-                        <template lwc:if={importBulkAssignDisableHint}>
-                            <span class="type-badge warn">Disable applies to REST only</span>
+                        <template lwc:if={showImportWriteOptions}>
+                            <div class="oc-toolbar-group">
+                                <button
+                                    type="button"
+                                    class={chipImportBlankAsNullClass}
+                                    onclick={handleToggleImportBlankAsNull}
+                                    title="Treat empty CSV/Excel cells as explicit null instead of ignoring them"
+                                >
+                                    Blank -&gt; Null
+                                </button>
+                                <select
+                                    class="inline-input oc-input-flex-sm"
+                                    onchange={handleImportAssignRuleModeChange}
+                                >
+                                    <template for:each={importAssignRuleModeOptions} for:item="aropt">
+                                        <option key={aropt.value} value={aropt.value} selected={aropt.selected}>
+                                            {aropt.label}
+                                        </option>
+                                    </template>
+                                </select>
+                                <template lwc:if={isImportAssignRuleIdMode}>
+                                    <input
+                                        type="text"
+                                        class="inline-input oc-input-flex-sm"
+                                        placeholder="15/18-char Rule ID"
+                                        value={importAssignRuleId}
+                                        onchange={handleImportAssignRuleIdChange}
+                                    />
+                                </template>
+                                <template lwc:if={importBulkAssignDisableHint}>
+                                    <span class="type-badge warn">Disable applies to REST only</span>
+                                </template>
+                            </div>
                         </template>
                     </div>
-                </template>
-            </div>
+                </div>
+            </template>
         </div>
 
         <!-- 2. Data Input Card -->
         <div class="panel-card">
-            <div class="toolbar-row slds-m-bottom_small">
-                <div class="toolbar-group">
-                    <span class="slds-text-title_caps">Format</span>
-                    <button class={chipFormatAutoClass} data-format="auto" onclick={handleImportFormatChange}>
-                        Auto
-                    </button>
-                    <button class={chipFormatTsvClass} data-format="tsv" onclick={handleImportFormatChange}>
-                        Excel / TSV
-                    </button>
-                    <button class={chipFormatCsvClass} data-format="csv" onclick={handleImportFormatChange}>CSV</button>
-                    <button class={chipFormatSemicolonClass} data-format="semicolon" onclick={handleImportFormatChange}>
-                        CSV (;)
-                    </button>
-                    <button class={chipFormatJsonClass} data-format="json" onclick={handleImportFormatChange}>
-                        JSON
-                    </button>
+            <div class="oc-toolbar slds-m-bottom_x-small">
+                <div class="oc-toolbar-group">
+                    <span class="oc-field-label-cap">Format</span>
+                    <div class="oc-segmented" role="group" aria-label="Data Format">
+                        <button
+                            type="button"
+                            class={chipFormatAutoClass}
+                            data-format="auto"
+                            onclick={handleImportFormatChange}
+                        >
+                            Auto
+                        </button>
+                        <button
+                            type="button"
+                            class={chipFormatTsvClass}
+                            data-format="tsv"
+                            onclick={handleImportFormatChange}
+                        >
+                            TSV
+                        </button>
+                        <button
+                            type="button"
+                            class={chipFormatCsvClass}
+                            data-format="csv"
+                            onclick={handleImportFormatChange}
+                        >
+                            CSV
+                        </button>
+                        <button
+                            type="button"
+                            class={chipFormatSemicolonClass}
+                            data-format="semicolon"
+                            onclick={handleImportFormatChange}
+                        >
+                            CSV (;)
+                        </button>
+                        <button
+                            type="button"
+                            class={chipFormatJsonClass}
+                            data-format="json"
+                            onclick={handleImportFormatChange}
+                        >
+                            JSON
+                        </button>
+                    </div>
                     <template lwc:if={importDetectedFormatLabel}>
                         <span class="type-badge">{importDetectedFormatLabel}</span>
                     </template>
                 </div>
 
-                <div class="toolbar-group">
+                <div class="oc-toolbar-group">
                     <input
                         type="file"
                         class="import-file-input"
                         accept=".csv,.tsv,.txt,.json"
                         onchange={handleImportFileChange}
                     />
-                    <lightning-button
-                        label="Upload CSV / JSON"
-                        icon-name="utility:open_folder"
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
                         onclick={handleTriggerImportFileUpload}
-                    ></lightning-button>
+                        title="Upload CSV / JSON file"
+                        data-action="upload-import-file"
+                    >
+                        <lightning-icon icon-name="utility:open_folder" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Upload</span>
+                    </button>
                     <template lwc:if={importUploadFileName}>
                         <span class="type-badge">{importUploadFileName}</span>
                     </template>
@@ -633,41 +725,36 @@
                         </template>
                     </div>
 
-                    <div class="toolbar-group">
+                    <div class="oc-toolbar-group">
                         <lightning-input
                             type="search"
                             variant="label-hidden"
                             placeholder="Filter results..."
                             value={importResultSearch}
                             onchange={handleImportResultSearchChange}
-                            style="width: 210px"
+                            class="oc-input-flex-sm"
                         >
                         </lightning-input>
                         <template lwc:if={hasImportFailedResults}>
-                            <lightning-button
-                                label="Retry Failed Rows"
-                                variant="neutral"
-                                icon-name="utility:refresh"
+                            <button
+                                type="button"
+                                class="oc-btn"
                                 onclick={handleRetryFailedImportRows}
-                            ></lightning-button>
+                                data-action="retry-failed-rows"
+                                title="Retry Failed Rows"
+                            >
+                                <lightning-icon icon-name="utility:refresh" size="xx-small"></lightning-icon>
+                                <span>Retry Failed</span>
+                            </button>
                         </template>
-                        <lightning-button-group>
-                            <lightning-button
-                                label="Copy Excel"
-                                onclick={handleCopyImportResultsExcel}
-                            ></lightning-button>
-                            <lightning-button
-                                label="Download Results CSV"
-                                onclick={handleDownloadImportResultsCsv}
-                            ></lightning-button>
-                        </lightning-button-group>
-                        <template lwc:if={hasImportFailedResults}>
-                            <lightning-button
-                                label="Download Failed CSV"
-                                icon-name="utility:download"
-                                onclick={handleDownloadImportFailedCsv}
-                            ></lightning-button>
-                        </template>
+                        <c-sf-action-menu
+                            label="Export"
+                            icon-name="utility:download"
+                            adaptive-label
+                            data-action="import-results-export-menu"
+                            items={importResultsExportMenuItems}
+                            onselect={handleImportResultsExportMenuSelect}
+                        ></c-sf-action-menu>
                     </div>
                 </div>
 

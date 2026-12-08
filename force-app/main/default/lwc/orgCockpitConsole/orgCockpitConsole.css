@@ -1,3 +1,5 @@
+@import 'c/sfToolbarStyles';
+
 :host {
     display: block;
     font-family:
@@ -93,6 +95,14 @@
     --sfdt-indigo-text: #312e81;
     --sfdt-teal-bg: #ccfbf1;
     --sfdt-teal-text: #115e59;
+
+    /* Compact SLDS 2 button styling hooks for crisp dev-tool density */
+    --slds-c-button-radius-border: 6px;
+    --slds-c-button-line-height: 1.65rem;
+    --slds-c-button-spacing-inline-start: 0.65rem;
+    --slds-c-button-spacing-inline-end: 0.65rem;
+    --slds-c-button-spacing-block-start: 0.08rem;
+    --slds-c-button-spacing-block-end: 0.08rem;
 
     position: relative;
     background: var(--sfdt-bg-canvas);

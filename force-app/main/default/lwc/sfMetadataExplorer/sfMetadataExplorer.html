@@ -58,8 +58,8 @@
                 </template>
 
                 <template lwc:elseif={hasObjectMetadata}>
-                    <div class="toolbar-row slds-m-bottom_small">
-                        <div class="toolbar-group">
+                    <div class="oc-toolbar slds-m-bottom_x-small">
+                        <div class="oc-toolbar-group">
                             <h2 class="slds-text-heading_small">
                                 <strong>{objectMetadata.label}</strong> ({objectMetadata.name})
                             </h2>
@@ -70,39 +70,28 @@
                             <span class="type-badge">{objectMetadata.childRelationships.length} Child Rels</span>
                             <span class="type-badge">{objectMetadata.recordTypes.length} Record Types</span>
                         </div>
-                        <div class="toolbar-group">
+                        <div class="oc-toolbar-group">
                             <lightning-button
-                                label="Open in Data Export (SOQL)"
+                                label="SOQL"
                                 variant="brand"
                                 icon-name="utility:database"
                                 onclick={handleGenerateSoqlFromMetadata}
+                                title="Open in Data Export (SOQL)"
                             >
                             </lightning-button>
-                            <lightning-button
-                                label="Open in Data Import"
-                                icon-name="utility:upload"
-                                onclick={handleOpenImportFromMetadata}
-                            >
-                            </lightning-button>
-                            <lightning-button
-                                label="Export Data Dictionary (CSV)"
-                                icon-name="utility:spread"
-                                onclick={handleExportMetadataCsv}
-                            >
-                            </lightning-button>
-                            <template lwc:if={canStreamInEventsTab}>
-                                <lightning-button
-                                    label={openEventsButtonLabel}
-                                    icon-name="utility:broadcast"
-                                    onclick={handleOpenEventsFromMetadata}
-                                >
-                                </lightning-button>
-                            </template>
+                            <c-sf-action-menu
+                                label="Actions"
+                                icon-name="utility:threedots"
+                                adaptive-label
+                                data-action="metadata-actions-menu"
+                                items={metadataActionsMenuItems}
+                                onselect={handleMetadataActionsMenuSelect}
+                            ></c-sf-action-menu>
                         </div>
                     </div>
 
-                    <div class="toolbar-row slds-m-bottom_small">
-                        <div class="toolbar-group">
+                    <div class="oc-toolbar slds-m-bottom_small">
+                        <div class="oc-segmented" role="tablist" aria-label="Object Metadata Sections">
                             <button
                                 type="button"
                                 class={metaSubFieldsClass}
@@ -117,7 +106,7 @@
                                 data-sub="children"
                                 onclick={handleMetaSubTabChange}
                             >
-                                Child Relationships ({objectMetadata.childRelationships.length})
+                                Child Rels ({objectMetadata.childRelationships.length})
                             </button>
                             <button
                                 type="button"
@@ -133,18 +122,17 @@
                                 data-sub="formula"
                                 onclick={handleMetaSubTabChange}
                             >
-                                Formula Playground
+                                Formula
                             </button>
                         </div>
                         <template lwc:if={isMetaSubFields}>
                             <input
                                 type="search"
-                                class="inline-input meta-field-filter-input"
+                                class="inline-input meta-field-filter-input oc-input-flex"
                                 placeholder="Filter fields, formulas, or picklist values..."
                                 aria-label="Filter fields, formulas, or picklist values"
                                 oninput={handleMetaFieldFilterChange}
                                 onkeydown={handleMetaFieldFilterKeyDown}
-                                style="width: 300px"
                             />
                         </template>
                     </div>

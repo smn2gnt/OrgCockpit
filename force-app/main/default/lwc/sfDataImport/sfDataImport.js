@@ -382,17 +382,81 @@ export default class SfDataImport extends LightningElement {
         return this.importAction === 'delete';
     }
 
+    isImportOptionsOpen = false;
+
+    get importOptionsToggleClass() {
+        return `oc-btn ${this.isImportOptionsOpen ? 'active' : ''}`;
+    }
+
+    get importOptionsSummaryLabel() {
+        if (this.isImportBulkMode) {
+            return 'Bulk 2.0';
+        }
+        const parts = [`REST`, `${this.importBatchSize}`, `${this.importConcurrency}t`];
+        if (this.importAllOrNone) {
+            parts.push('AoN');
+        }
+        return parts.join(' · ');
+    }
+
+    get importTemplateMenuItems() {
+        return [
+            { id: 'insert-template', label: 'Insert Template', iconName: 'utility:insert_template' },
+            { id: 'download-template', label: 'Download Template CSV', iconName: 'utility:download' }
+        ];
+    }
+
+    get importResultsExportMenuItems() {
+        const items = [
+            { id: 'copy-excel', label: 'Copy Excel', iconName: 'utility:copy' },
+            { id: 'download-csv', label: 'Download Results CSV', iconName: 'utility:spread' }
+        ];
+        if (this.hasImportFailedResults) {
+            items.push({
+                id: 'download-failed-csv',
+                label: 'Download Failed CSV',
+                iconName: 'utility:download',
+                dividerBefore: true
+            });
+        }
+        return items;
+    }
+
+    handleToggleImportOptions() {
+        this.isImportOptionsOpen = !this.isImportOptionsOpen;
+    }
+
+    handleImportTemplateMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'insert-template') {
+            this.handleGenerateImportTemplate();
+        } else if (actionId === 'download-template') {
+            this.handleDownloadImportTemplate();
+        }
+    }
+
+    handleImportResultsExportMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'copy-excel') {
+            this.handleCopyImportResultsExcel();
+        } else if (actionId === 'download-csv') {
+            this.handleDownloadImportResultsCsv();
+        } else if (actionId === 'download-failed-csv') {
+            this.handleDownloadImportFailedCsv();
+        }
+    }
+
     get chipImportInsertClass() {
-        return `filter-chip ${this.isImportInsert ? 'active' : ''}`;
+        return `oc-seg-item ${this.isImportInsert ? 'active' : ''}`;
     }
     get chipImportUpdateClass() {
-        return `filter-chip ${this.isImportUpdate ? 'active' : ''}`;
+        return `oc-seg-item ${this.isImportUpdate ? 'active' : ''}`;
     }
     get chipImportUpsertClass() {
-        return `filter-chip ${this.isImportUpsert ? 'active' : ''}`;
+        return `oc-seg-item ${this.isImportUpsert ? 'active' : ''}`;
     }
     get chipImportDeleteClass() {
-        return `filter-chip danger ${this.isImportDelete ? 'active' : ''}`;
+        return `oc-seg-item danger ${this.isImportDelete ? 'active' : ''}`;
     }
 
     get showImportWriteOptions() {
@@ -406,16 +470,16 @@ export default class SfDataImport extends LightningElement {
     }
 
     get chipImportRestModeClass() {
-        return `filter-chip ${this.isImportRestMode ? 'active' : ''}`;
+        return `oc-seg-item ${this.isImportRestMode ? 'active' : ''}`;
     }
     get chipImportBulkModeClass() {
-        return `filter-chip ${this.isImportBulkMode ? 'active' : ''}`;
+        return `oc-seg-item ${this.isImportBulkMode ? 'active' : ''}`;
     }
     get chipImportAllOrNoneClass() {
-        return `filter-chip ${this.importAllOrNone ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.importAllOrNone ? 'active' : ''}`;
     }
     get chipImportBlankAsNullClass() {
-        return `filter-chip ${this.importTreatBlankAsNull ? 'active' : ''}`;
+        return `oc-btn oc-btn-toggle ${this.importTreatBlankAsNull ? 'active' : ''}`;
     }
 
     get importConcurrencyOptions() {
@@ -493,19 +557,19 @@ export default class SfDataImport extends LightningElement {
     }
 
     get chipFormatAutoClass() {
-        return `filter-chip ${this.importFormatOverride === 'auto' ? 'active' : ''}`;
+        return `oc-seg-item ${this.importFormatOverride === 'auto' ? 'active' : ''}`;
     }
     get chipFormatTsvClass() {
-        return `filter-chip ${this.importFormatOverride === 'tsv' ? 'active' : ''}`;
+        return `oc-seg-item ${this.importFormatOverride === 'tsv' ? 'active' : ''}`;
     }
     get chipFormatCsvClass() {
-        return `filter-chip ${this.importFormatOverride === 'csv' ? 'active' : ''}`;
+        return `oc-seg-item ${this.importFormatOverride === 'csv' ? 'active' : ''}`;
     }
     get chipFormatSemicolonClass() {
-        return `filter-chip ${this.importFormatOverride === 'semicolon' ? 'active' : ''}`;
+        return `oc-seg-item ${this.importFormatOverride === 'semicolon' ? 'active' : ''}`;
     }
     get chipFormatJsonClass() {
-        return `filter-chip ${this.importFormatOverride === 'json' ? 'active' : ''}`;
+        return `oc-seg-item ${this.importFormatOverride === 'json' ? 'active' : ''}`;
     }
 
     get importDetectedFormatLabel() {

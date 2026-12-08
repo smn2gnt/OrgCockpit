@@ -3238,6 +3238,22 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         };
     }
 
+    get logImportMenuItems() {
+        return [
+            { id: 'upload-log', label: 'Upload .log File', iconName: 'utility:upload' },
+            { id: 'paste-log', label: 'Paste Raw Log', iconName: 'utility:paste' }
+        ];
+    }
+
+    handleLogImportMenuSelect(event) {
+        const actionId = event.detail?.id;
+        if (actionId === 'upload-log') {
+            this.handleTriggerLogFileUpload();
+        } else if (actionId === 'paste-log') {
+            this.handleToggleLogPasteDrawer();
+        }
+    }
+
     handleToggleLogSidebar() {
         this.isLogSidebarCollapsed = !this.isLogSidebarCollapsed;
     }
