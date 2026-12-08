@@ -30,6 +30,8 @@
     <types>
         <members>sfCommandPalette</members>
         <members>sfDataImport</members>
+        <members>sfActionMenu</members>
+        <members>sfToolbarStyles</members>
         <members>orgCockpitConsole</members>
         <members>orgCockpitService</members>
         <members>sfFormulaPlayground</members>
