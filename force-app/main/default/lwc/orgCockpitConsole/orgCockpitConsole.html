@@ -746,7 +746,7 @@
                                                 variant="brand"
                                                 icon-name="utility:refresh"
                                                 onclick={handleRefreshDebugLogs}
-                                                disabled={isLoadingLogs}
+                                                disabled={isLogsActionBusy}
                                                 title="Refresh Logs"
                                             >
                                             </lightning-button>
@@ -755,7 +755,7 @@
                                                 variant="success"
                                                 icon-name="utility:record"
                                                 onclick={handleEnableMyTraceFlag}
-                                                disabled={isLoadingLogs}
+                                                disabled={isLogsActionBusy}
                                                 title="Enable 30-Min Debug Trace on My User"
                                             >
                                             </lightning-button>
@@ -781,6 +781,20 @@
                                                 onclick={handleToggleExceptionLogWatch}
                                             >
                                             </lightning-button>
+                                            <button
+                                                type="button"
+                                                class="oc-btn oc-btn-danger oc-adaptive-btn"
+                                                data-action="delete-all-logs"
+                                                onclick={handleDeleteAllDebugLogs}
+                                                disabled={isDeleteAllLogsDisabled}
+                                                title={deleteAllLogsTitle}
+                                            >
+                                                <lightning-icon
+                                                    icon-name="utility:delete"
+                                                    size="xx-small"
+                                                ></lightning-icon>
+                                                <span class="oc-adaptive-label">{deleteAllLogsLabel}</span>
+                                            </button>
                                             <template lwc:if={traceFlagStatusMessage}>
                                                 <span class="type-badge">{traceFlagStatusMessage}</span>
                                             </template>

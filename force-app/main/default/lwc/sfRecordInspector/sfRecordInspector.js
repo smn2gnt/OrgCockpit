@@ -2,7 +2,7 @@ import { LightningElement, api, track, wire } from 'lwc';
 import { NavigationMixin } from 'lightning/navigation';
 import { RefreshEvent } from 'lightning/refresh';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
-import { getRecord, updateRecord } from 'lightning/uiRecordApi';
+import { createRecord, getRecord, updateRecord } from 'lightning/uiRecordApi';
 import USER_ID from '@salesforce/user/Id';
 import simulateDmlApex from '@salesforce/apex/OrgCockpitSimulatorController.simulateDml';
 import {
@@ -16,6 +16,7 @@ import {
     to18CharId
 } from 'c/orgCockpitService';
 import { inspectRelatedRecordsInDryRun, runSimulatedTransactionWithLog } from 'c/sfSimulationService';
+import { buildCloneDraftValues, buildCloneInsertPayload, isFieldCloneable } from './recordCloneHelper';
 import { computeRecordFieldDiff, selectDefaultDiffPair } from './recordDiffHelper';
 
 function escapeSoqlLike(value) {
@@ -101,6 +102,7 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     @track inspectedRecordId = '';
     @track inspectedObjectName = '';
     @track inspectedObjectLabel = '';
+    @track inspectedObjectCreateable = true;
     @track isInspectingRecord = false;
     @track recordInspectError = '';
     @track allRecordFields = [];
@@ -112,6 +114,11 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     @track inlineEditMode = false;
     @track dirtyFieldValues = {};
     @track isSavingRecordEdits = false;
+    @track isCloneMode = false;
+    @track cloneDraftValues = {};
+    @track cloneClearedUniqueFields = [];
+    @track isCreatingClone = false;
+    @track cloneOnlyCreateable = true;
 
     @track recordFinderObject = 'Account';
     @track recordFinderTerm = '';
@@ -266,7 +273,11 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
             this.allRecordFields = [];
             this.inspectedObjectName = '';
             this.inspectedObjectLabel = '';
+            this.inspectedObjectCreateable = true;
             this.dirtyFieldValues = {};
+            this.isCloneMode = false;
+            this.cloneDraftValues = {};
+            this.cloneClearedUniqueFields = [];
         }
         this.inspectedRecordId = recordId;
 
@@ -290,6 +301,7 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                     : {};
             this.inspectedObjectName = objName;
             this.inspectedObjectLabel = (describe && describe.label) || objName;
+            this.inspectedObjectCreateable = describe ? describe.createable !== false : true;
 
             const fieldsMeta = (describe && describe.fields) || [];
             const fieldRows = fieldsMeta.map((f) => {
@@ -333,6 +345,14 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                     isCalculated: f.calculated === true,
                     formula: f.calculatedFormula || '',
                     isUpdateable: f.updateable === true,
+                    isCreateable: f.createable === true,
+                    isUnique: f.unique === true,
+                    isAutoNumber: f.autoNumber === true,
+                    isRequiredOnCreate:
+                        f.createable === true &&
+                        f.nillable === false &&
+                        f.defaultedOnCreate === false &&
+                        f.type !== 'boolean',
                     isBoolean: f.type === 'boolean',
                     hasPicklist: f.type === 'picklist' && picklistVals.length > 0,
                     picklistValues: picklistVals,
@@ -383,7 +403,10 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
             cache.editableFieldsOnly === this.editableFieldsOnly &&
             cache.inlineEditMode === this.inlineEditMode &&
             cache.readOnlyMode === this.readOnlyMode &&
-            cache.dirtyFieldValues === this.dirtyFieldValues
+            cache.dirtyFieldValues === this.dirtyFieldValues &&
+            cache.isCloneMode === this.isCloneMode &&
+            cache.cloneDraftValues === this.cloneDraftValues &&
+            cache.cloneOnlyCreateable === this.cloneOnlyCreateable
         ) {
             return cache.result;
         }
@@ -392,10 +415,19 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
         const canEdit = !this.readOnlyMode && this.inlineEditMode;
         const result = this.allRecordFields
             .filter((f) => {
-                if (this.hideNullFields && f.isNull) return false;
+                if (this.isCloneMode) {
+                    if (this.cloneOnlyCreateable && !isFieldCloneable(f)) return false;
+                    if (this.hideNullFields) {
+                        const hasDraft = Object.prototype.hasOwnProperty.call(this.cloneDraftValues, f.apiName);
+                        const val = hasDraft ? this.cloneDraftValues[f.apiName] : f.rawValue;
+                        if (val === null || val === undefined || val === '') return false;
+                    }
+                } else {
+                    if (this.hideNullFields && f.isNull) return false;
+                    if (this.editableFieldsOnly && !f.isUpdateable) return false;
+                }
                 if (this.customFieldsOnly && !f.isCustom) return false;
                 if (this.formulaFieldsOnly && !f.isCalculated) return false;
-                if (this.editableFieldsOnly && !f.isUpdateable) return false;
                 if (!q) return true;
                 return f._searchText
                     ? f._searchText.includes(q)
@@ -405,6 +437,34 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                           f.typeLabel.toLowerCase().includes(q);
             })
             .map((f) => {
+                if (this.isCloneMode) {
+                    const cloneable = isFieldCloneable(f);
+                    const hasDraft = Object.prototype.hasOwnProperty.call(this.cloneDraftValues, f.apiName);
+                    const draftVal = hasDraft ? this.cloneDraftValues[f.apiName] : f.rawValue;
+                    const draftStr = draftVal === null || draftVal === undefined ? '' : String(draftVal);
+                    const sourceStr = f.rawValue === null || f.rawValue === undefined ? '' : String(f.rawValue);
+                    const isDirty = cloneable && draftStr !== sourceStr;
+                    const showInlineInput = !this.readOnlyMode && cloneable;
+                    return {
+                        ...f,
+                        isDirty,
+                        rowClass: isDirty ? 'row-dirty' : '',
+                        showInlineInput,
+                        draftValue: draftStr,
+                        draftBoolValue: Boolean(draftVal),
+                        showRequiredBadge: f.isRequiredOnCreate,
+                        showUniqueBadge: f.isUnique,
+                        picklistOptions:
+                            showInlineInput && f.hasPicklist
+                                ? (f.picklistValues || []).map((p) => ({
+                                      label: p.label,
+                                      value: p.value,
+                                      selected: p.value === draftStr
+                                  }))
+                                : []
+                    };
+                }
+
                 const isDirty = Object.prototype.hasOwnProperty.call(this.dirtyFieldValues, f.apiName);
                 const draftVal = isDirty ? this.dirtyFieldValues[f.apiName] : f.rawValue;
                 const draftStr = draftVal === null || draftVal === undefined ? '' : String(draftVal);
@@ -416,6 +476,8 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
                     showInlineInput,
                     draftValue: draftStr,
                     draftBoolValue: Boolean(draftVal),
+                    showRequiredBadge: false,
+                    showUniqueBadge: false,
                     picklistOptions:
                         showInlineInput && f.hasPicklist
                             ? (f.picklistValues || []).map((p) => ({
@@ -437,6 +499,9 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
             inlineEditMode: this.inlineEditMode,
             readOnlyMode: this.readOnlyMode,
             dirtyFieldValues: this.dirtyFieldValues,
+            isCloneMode: this.isCloneMode,
+            cloneDraftValues: this.cloneDraftValues,
+            cloneOnlyCreateable: this.cloneOnlyCreateable,
             result
         };
         return result;
@@ -585,12 +650,65 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
 
     handleFieldDraftInputChange(event) {
         const fieldName = event.target.dataset.field;
-        this.dirtyFieldValues = { ...this.dirtyFieldValues, [fieldName]: event.target.value };
+        if (this.isCloneMode) {
+            this.cloneDraftValues = { ...this.cloneDraftValues, [fieldName]: event.target.value };
+        } else {
+            this.dirtyFieldValues = { ...this.dirtyFieldValues, [fieldName]: event.target.value };
+        }
     }
 
     handleFieldDraftCheckboxChange(event) {
         const fieldName = event.target.dataset.field;
-        this.dirtyFieldValues = { ...this.dirtyFieldValues, [fieldName]: event.target.checked };
+        if (this.isCloneMode) {
+            this.cloneDraftValues = { ...this.cloneDraftValues, [fieldName]: event.target.checked };
+        } else {
+            this.dirtyFieldValues = { ...this.dirtyFieldValues, [fieldName]: event.target.checked };
+        }
+    }
+
+    get isCloneButtonDisabled() {
+        return this.readOnlyMode || !this.inspectedObjectCreateable || this.isInspectingRecord || this.isCreatingClone;
+    }
+
+    get cloneButtonTitle() {
+        if (this.readOnlyMode) {
+            return 'Read-Only Safe Mode is active. Unlock Safe Mode in the header to clone records.';
+        }
+        if (!this.inspectedObjectCreateable) {
+            return `Cloning is not available because ${this.inspectedObjectName || 'this object'} is not createable.`;
+        }
+        if (this.isCloneMode) {
+            return 'Currently in Clone Mode';
+        }
+        return 'Clone this record (pre-fills all createable fields for review before inserting)';
+    }
+
+    get cloneButtonClass() {
+        return `oc-btn oc-adaptive-btn ${this.isCloneMode ? 'active' : ''}`;
+    }
+
+    get chipCloneCreateableOnlyClass() {
+        return `oc-btn oc-btn-toggle ${this.cloneOnlyCreateable ? 'active' : ''}`;
+    }
+
+    get cloneInsertPayload() {
+        return buildCloneInsertPayload(this.allRecordFields, this.cloneDraftValues);
+    }
+
+    get clonePayloadFieldCount() {
+        return Object.keys(this.cloneInsertPayload).length;
+    }
+
+    get hasCloneClearedUniqueFields() {
+        return this.cloneClearedUniqueFields.length > 0;
+    }
+
+    get cloneClearedUniqueSummary() {
+        return this.cloneClearedUniqueFields.join(', ');
+    }
+
+    get showStickyEditBar() {
+        return !this.isCloneMode && this.hasDirtyRecordEdits;
     }
 
     get dirtyFieldCount() {
@@ -606,11 +724,36 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
     }
 
     get showSafeModeEditWarning() {
-        return this.readOnlyMode && (this.inlineEditMode || this.hasDirtyRecordEdits);
+        return this.readOnlyMode && (this.inlineEditMode || this.hasDirtyRecordEdits || this.isCloneMode);
     }
 
     get isSimulateRecordDisabled() {
         return this.isSimulatingRecord || this.isSavingRecordEdits || !this.hasDirtyRecordEdits;
+    }
+
+    get isCreateCloneDisabled() {
+        return (
+            this.isCreatingClone ||
+            this.readOnlyMode ||
+            !this.inspectedObjectCreateable ||
+            this.clonePayloadFieldCount === 0
+        );
+    }
+
+    get isSimulateCloneDisabled() {
+        return this.isSimulatingRecord || this.isCreatingClone || this.clonePayloadFieldCount === 0;
+    }
+
+    get simulationDrawerTitle() {
+        return this.isCloneMode ? 'Record Clone Dry-Run Simulation' : 'Record Edit Dry-Run Simulation';
+    }
+
+    get simulationProceedLabel() {
+        return this.isCloneMode ? 'Create Cloned Record' : 'Apply & Save Changes';
+    }
+
+    get simulationProceedDisabled() {
+        return this.isCloneMode ? this.isCreateCloneDisabled : this.isSaveRecordDisabled;
     }
 
     get describeFieldsForPlayground() {
@@ -743,6 +886,224 @@ export default class SfRecordInspector extends NavigationMixin(LightningElement)
 
     handleCloseSimulation() {
         this.simulationDrawerOpen = false;
+    }
+
+    handleSimulationProceed() {
+        if (this.isCloneMode) {
+            this.handleCreateClone();
+        } else {
+            this.handleSaveInlineEdits();
+        }
+    }
+
+    handleStartCloneMode() {
+        if (this.readOnlyMode) {
+            this.showToast('Safe Mode Active', 'Unlock Read-Only Safe Mode in the header to clone records.', 'warning');
+            return;
+        }
+        if (!this.inspectedObjectCreateable) {
+            this.showToast(
+                'Clone Not Supported',
+                `${this.inspectedObjectName || 'This object'} is not createable.`,
+                'warning'
+            );
+            return;
+        }
+        if (this.isCloneMode || !this.allRecordFields.length) {
+            return;
+        }
+        const { draftValues, clearedUniqueFields } = buildCloneDraftValues(
+            this.allRecordFields,
+            this.dirtyFieldValues,
+            { clearUniqueFields: true }
+        );
+        this.cloneDraftValues = draftValues;
+        this.cloneClearedUniqueFields = clearedUniqueFields;
+        this.cloneOnlyCreateable = true;
+        this.isCloneMode = true;
+        this.simulationDrawerOpen = false;
+        this.recordInspectError = '';
+    }
+
+    handleCancelCloneMode() {
+        this.isCloneMode = false;
+        this.cloneDraftValues = {};
+        this.cloneClearedUniqueFields = [];
+        this.simulationDrawerOpen = false;
+        this.recordInspectError = '';
+    }
+
+    handleToggleCloneCreateableOnly() {
+        this.cloneOnlyCreateable = !this.cloneOnlyCreateable;
+    }
+
+    async handleSimulateClone() {
+        const { inspectedRecordId, inspectedObjectName } = this;
+        if (
+            !this.isCloneMode ||
+            !inspectedObjectName ||
+            this.isInspectingRecord ||
+            this.isSimulatingRecord ||
+            this.isCreatingClone ||
+            !this.allRecordFields.length
+        ) {
+            return;
+        }
+        const payload = this.cloneInsertPayload;
+        if (Object.keys(payload).length === 0) {
+            return;
+        }
+
+        if (this.isProduction && typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'simulate_dry_run',
+                objectName: inspectedObjectName,
+                recordCount: 1,
+                recordId: inspectedRecordId
+            });
+            if (!allowed) return;
+        }
+
+        this.simulationDrawerOpen = true;
+        this.isSimulatingRecord = true;
+        this.simulationError = '';
+        this.simulationResult = null;
+        this.simulationLogAnalysis = null;
+        this.simulationCapturedLog = null;
+        this.simulationLogWarning = '';
+        this.simulationPendingRelatedTargets = [];
+
+        try {
+            const simInvoker = typeof this.simulateDmlFn === 'function' ? this.simulateDmlFn : simulateDmlApex;
+            const requestPayload = {
+                operation: 'insert',
+                objectApiName: inspectedObjectName,
+                allOrNone: false,
+                includeParentRollups: true,
+                records: [payload]
+            };
+            this._lastSimRequestPayload = requestPayload;
+            const out = await runSimulatedTransactionWithLog({
+                simulateDmlFn: simInvoker,
+                restRequestFn: this.restRequestFn,
+                userId: USER_ID,
+                captureLog: Boolean(this.captureSimulationLog),
+                isProduction: Boolean(this.isProduction),
+                requestPayload
+            });
+            this.simulationResult = out.simulationResult;
+            this.simulationLogAnalysis = out.logAnalysis;
+            this.simulationCapturedLog = out.capturedLog;
+            this.simulationLogWarning = out.logCaptureWarning || '';
+            this.simulationPendingRelatedTargets = out.pendingRelatedTargets || [];
+        } catch (err) {
+            this.simulationError = (err && err.body && err.body.message) || (err && err.message) || String(err);
+        } finally {
+            this.isSimulatingRecord = false;
+        }
+    }
+
+    async handleCreateClone() {
+        if (this.readOnlyMode) {
+            this.showToast('Safe Mode Active', 'Unlock Read-Only Safe Mode in the header to clone records.', 'warning');
+            return;
+        }
+        const { inspectedRecordId, inspectedObjectName } = this;
+        if (
+            !this.inspectedObjectCreateable ||
+            !inspectedObjectName ||
+            this.isInspectingRecord ||
+            this.isCreatingClone ||
+            !this.allRecordFields.length
+        ) {
+            return;
+        }
+
+        const payload = this.cloneInsertPayload;
+        if (Object.keys(payload).length === 0) {
+            this.showToast(
+                'No Fields to Clone',
+                'Populate at least one createable field before creating the cloned record.',
+                'warning'
+            );
+            return;
+        }
+
+        if (typeof this.confirmWriteFn === 'function') {
+            const allowed = await this.confirmWriteFn({
+                operationType: 'record_clone',
+                objectName: inspectedObjectName,
+                recordCount: 1,
+                recordId: inspectedRecordId
+            });
+            if (!allowed) return;
+        }
+
+        const inspectionSeq = this._recordInspectionSeq;
+        this.isCreatingClone = true;
+        this.recordInspectError = '';
+
+        try {
+            let createRes;
+            try {
+                createRes = await this.restRequestFn(
+                    `/sobjects/${encodeURIComponent(inspectedObjectName)}`,
+                    'POST',
+                    payload
+                );
+            } catch (restErr) {
+                if (restErr && restErr.status >= 400 && restErr.status < 500) {
+                    throw restErr;
+                }
+                createRes = await createRecord({
+                    apiName: inspectedObjectName,
+                    fields: payload
+                });
+            }
+
+            const rawNewId = (createRes && createRes.body && createRes.body.id) || (createRes && createRes.id) || '';
+            const newRecordId = isValidSalesforceId(rawNewId) ? to18CharId(rawNewId) : rawNewId;
+
+            this.isCloneMode = false;
+            this.cloneDraftValues = {};
+            this.cloneClearedUniqueFields = [];
+            this.dirtyFieldValues = {};
+            this.simulationDrawerOpen = false;
+
+            this.dispatchEvent(new RefreshEvent());
+            this.dispatchEvent(
+                new CustomEvent('recordsmodified', {
+                    detail: {
+                        recordIds: newRecordId ? [newRecordId] : [],
+                        objectName: inspectedObjectName,
+                        action: 'create',
+                        source: 'inspector'
+                    }
+                })
+            );
+            if (newRecordId) {
+                this.dispatchEvent(new CustomEvent('recordselected', { detail: { recordId: newRecordId } }));
+            }
+
+            this.showToast(
+                'Record Cloned',
+                `Created ${inspectedObjectName} (${newRecordId || 'new record'}).`,
+                'success'
+            );
+
+            if (inspectionSeq === this._recordInspectionSeq && newRecordId && isValidSalesforceId(newRecordId)) {
+                this.inspectRecordIdInput = newRecordId;
+                await this.inspectRecord(newRecordId);
+            }
+        } catch (err) {
+            const message = 'Failed to clone record: ' + extractSaveErrorMessage(err);
+            if (inspectionSeq === this._recordInspectionSeq) {
+                this.recordInspectError = message;
+            }
+            this.showToast('Clone Failed', message, 'error');
+        } finally {
+            this.isCreatingClone = false;
+        }
     }
 
     handleOpenCapturedLog(event) {

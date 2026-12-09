@@ -2417,4 +2417,247 @@ describe('c-org-cockpit-console (authorized)', () => {
         expect(catalog[0]._nameLower).toBe('account');
         expect(catalog[0]._prefixLower).toBe('001');
     });
+
+    it('deletes all Debug Logs via confirmation modal, clears active org log visualiser, and enforces Production DELETE & Safe Mode guardrails', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+
+        let logsDeleted = false;
+        const deleteRequests = [];
+
+        setupMockBridge(element, (payload) => {
+            const path = payload.path || '';
+            const method = (payload.method || 'GET').toUpperCase();
+            if (path.startsWith('/tooling/query/?q=') && decodeURIComponent(path).includes('FROM ApexLog')) {
+                if (logsDeleted) {
+                    return { body: { done: true, records: [] } };
+                }
+                const decoded = decodeURIComponent(path);
+                if (decoded.includes('SELECT Id FROM ApexLog')) {
+                    return {
+                        body: {
+                            done: true,
+                            records: [{ Id: '07L000000000001AAA' }, { Id: '07L000000000002AAA' }]
+                        }
+                    };
+                }
+                return {
+                    body: {
+                        done: true,
+                        records: [
+                            {
+                                Id: '07L000000000001AAA',
+                                Operation: 'ApexTrigger',
+                                Status: 'Success',
+                                LogUser: { Name: 'Admin User' },
+                                LogLength: 2048,
+                                StartTime: '2026-12-09T10:00:00.000Z'
+                            },
+                            {
+                                Id: '07L000000000002AAA',
+                                Operation: 'ExecuteAnonymous',
+                                Status: 'Success',
+                                LogUser: { Name: 'Admin User' },
+                                LogLength: 1024,
+                                StartTime: '2026-12-09T09:55:00.000Z'
+                            }
+                        ]
+                    }
+                };
+            }
+            if (path === '/tooling/sobjects/ApexLog/07L000000000001AAA/Body') {
+                return { body: '66.0 APEX_CODE,DEBUG\n10:00:00.001 (1000000)|EXECUTION_STARTED' };
+            }
+            if (method === 'DELETE' && path.startsWith('/composite/sobjects?ids=')) {
+                deleteRequests.push(path);
+                logsDeleted = true;
+                return {
+                    body: [
+                        { id: '07L000000000001AAA', success: true, errors: [] },
+                        { id: '07L000000000002AAA', success: true, errors: [] }
+                    ]
+                };
+            }
+            return undefined;
+        });
+        await flushPromises(10);
+
+        const toastHandler = jest.fn();
+        element.addEventListener('lightning__showtoast', toastHandler);
+
+        // Open Debug Logs tab and select first log
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="logs"]').click();
+        await flushPromises(12);
+
+        const logItems = element.shadowRoot.querySelectorAll('.sidebar-item');
+        expect(logItems).toHaveLength(2);
+        logItems[0].click();
+        await flushPromises(10);
+
+        const logsVis = element.shadowRoot.querySelector('[data-tool-component="logs"]');
+        expect(logsVis.rawLogBody).toContain('EXECUTION_STARTED');
+
+        // Safe Mode disables Delete All Logs button
+        element.shadowRoot.querySelector('.safe-mode-trigger').click();
+        await flushPromises();
+        const deleteAllBtn = element.shadowRoot.querySelector('button[data-action="delete-all-logs"]');
+        expect(deleteAllBtn.disabled).toBe(true);
+
+        // Unlock Safe Mode
+        element.shadowRoot.querySelector('.safe-mode-trigger').click();
+        await flushPromises();
+        expect(deleteAllBtn.disabled).toBe(false);
+
+        // Click Delete All Logs -> opens destructive confirmation modal with exact count
+        deleteAllBtn.click();
+        await flushPromises(8);
+
+        let modal = element.shadowRoot.querySelector('.safety-modal-dialog');
+        expect(modal).not.toBeNull();
+        expect(modal.textContent).toContain('Confirm Delete All Debug Logs');
+        expect(modal.textContent).toContain('2 ApexLog record(s)');
+
+        modal.querySelector('.safety-confirm-btn').click();
+        await flushPromises(14);
+
+        expect(deleteRequests).toHaveLength(1);
+        expect(deleteRequests[0]).toContain('07L000000000001AAA');
+        expect(deleteRequests[0]).toContain('07L000000000002AAA');
+        expect(logsVis.rawLogBody).toBe('');
+        expect(element.shadowRoot.querySelectorAll('.sidebar-item')).toHaveLength(0);
+
+        // Clicking Delete All Logs when 0 logs exist shows info toast and does not open modal
+        toastHandler.mockClear();
+        deleteAllBtn.click();
+        await flushPromises(8);
+        expect(element.shadowRoot.querySelector('.safety-modal-dialog')).toBeNull();
+        expect(toastHandler).toHaveBeenCalled();
+        expect(toastHandler.mock.calls[0][0].detail.variant).toBe('info');
+    });
+
+    it('requires typing DELETE keyword before deleting all Debug Logs in Production', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+
+        setupMockBridge(
+            element,
+            (payload) => {
+                const path = payload.path || '';
+                const method = (payload.method || 'GET').toUpperCase();
+                if (path.startsWith('/tooling/query/?q=') && decodeURIComponent(path).includes('FROM ApexLog')) {
+                    const decoded = decodeURIComponent(path);
+                    if (decoded.includes('SELECT Id FROM ApexLog')) {
+                        return {
+                            body: {
+                                done: true,
+                                records: [{ Id: '07L000000000001AAA' }, { Id: '07L000000000002AAA' }]
+                            }
+                        };
+                    }
+                    return { body: { done: true, records: [] } };
+                }
+                if (method === 'DELETE' && path.startsWith('/composite/sobjects')) {
+                    return {
+                        body: [
+                            { id: '07L000000000001AAA', success: true, errors: [] },
+                            { id: '07L000000000002AAA', success: true, errors: [] }
+                        ]
+                    };
+                }
+                return undefined;
+            },
+            {
+                isSandbox: false,
+                organizationType: 'Enterprise Edition',
+                instanceName: 'NA99'
+            }
+        );
+        await flushPromises(10);
+
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="logs"]').click();
+        await flushPromises(10);
+
+        // Unlock Safe Mode via production banner
+        element.shadowRoot.querySelector('.prod-banner-btn').click();
+        await flushPromises();
+
+        const deleteAllBtn = element.shadowRoot.querySelector('button[data-action="delete-all-logs"]');
+        expect(deleteAllBtn.disabled).toBe(false);
+        deleteAllBtn.click();
+        await flushPromises(8);
+
+        const modal = element.shadowRoot.querySelector('.safety-modal-dialog');
+        expect(modal).not.toBeNull();
+        expect(modal.textContent).toContain('Confirm Production Delete All Logs');
+        expect(modal.querySelector('.safety-confirm-btn').disabled).toBe(true);
+
+        const keywordInput = modal.querySelector('.safety-keyword-input');
+        keywordInput.value = 'DELETE';
+        keywordInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+        expect(modal.querySelector('.safety-confirm-btn').disabled).toBe(false);
+
+        modal.querySelector('.safety-confirm-btn').click();
+        await flushPromises(12);
+        expect(element.shadowRoot.querySelector('.safety-modal-dialog')).toBeNull();
+    });
+
+    it('scopes Delete User Logs to the active log user filter', async () => {
+        const element = createElement('c-org-cockpit-console', {
+            is: OrgCockpitConsole
+        });
+        document.body.appendChild(element);
+        await flushPromises(8);
+
+        const queriedSoqls = [];
+        const deletePaths = [];
+        setupMockBridge(element, (payload) => {
+            const path = payload.path || '';
+            const method = (payload.method || 'GET').toUpperCase();
+            if (path.startsWith('/tooling/query/?q=')) {
+                const decoded = decodeURIComponent(path);
+                queriedSoqls.push(decoded);
+                if (decoded.includes('SELECT Id FROM ApexLog')) {
+                    return { body: { done: true, records: [{ Id: '07L000000000099AAA' }] } };
+                }
+                return { body: { done: true, records: [] } };
+            }
+            if (method === 'DELETE' && path.startsWith('/composite/sobjects')) {
+                deletePaths.push(path);
+                return { body: [{ id: '07L000000000099AAA', success: true, errors: [] }] };
+            }
+            return undefined;
+        });
+        await flushPromises(10);
+
+        element.shadowRoot.querySelector('button.nav-tab[data-tab="users"]').click();
+        await flushPromises(10);
+
+        const usersCmp = element.shadowRoot.querySelector('[data-tool-component="users"]');
+        usersCmp.dispatchEvent(
+            new CustomEvent('viewuserlogs', { detail: { userId: '005000000000USER1', userName: 'Jane Dev' } })
+        );
+        await flushPromises(10);
+
+        const deleteBtn = element.shadowRoot.querySelector('button[data-action="delete-all-logs"]');
+        expect(deleteBtn.textContent).toContain('Delete User Logs');
+
+        deleteBtn.click();
+        await flushPromises(8);
+
+        const modal = element.shadowRoot.querySelector('.safety-modal-dialog');
+        expect(modal).not.toBeNull();
+        expect(modal.textContent).toContain('for Jane Dev');
+        modal.querySelector('.safety-confirm-btn').click();
+        await flushPromises(12);
+
+        expect(queriedSoqls.some((q) => q.includes("WHERE LogUserId = '005000000000USER1'"))).toBe(true);
+        expect(deletePaths).toEqual(['/composite/sobjects?ids=07L000000000099AAA&allOrNone=false']);
+    });
 });

@@ -1,6 +1,6 @@
 import { createElement } from 'lwc';
 import { RefreshEventName } from 'lightning/refresh';
-import { updateRecord } from 'lightning/uiRecordApi';
+import { createRecord, updateRecord } from 'lightning/uiRecordApi';
 import SfRecordInspector from 'c/sfRecordInspector';
 
 const SHOW_TOAST_EVENT = 'lightning__showtoast';
@@ -604,5 +604,279 @@ describe('c-sf-record-inspector', () => {
         const toastDetail = toastHandler.mock.calls[0][0].detail;
         expect(toastDetail.message).toContain('Tracking Number is required when Status is set to Shipped.');
         expect(toastDetail.message).not.toContain('[object Object]');
+    });
+
+    it('enters Clone Mode, pre-fills createable fields, clears unique fields, creates clone, and inspects the new record', async () => {
+        const describeWithCloneMeta = {
+            name: 'Account',
+            label: 'Account',
+            createable: true,
+            fields: [
+                { name: 'Id', label: 'Account ID', type: 'id', createable: false, updateable: false },
+                {
+                    name: 'Name',
+                    label: 'Account Name',
+                    type: 'string',
+                    length: 255,
+                    createable: true,
+                    updateable: true
+                },
+                {
+                    name: 'Ext_Code__c',
+                    label: 'External Code',
+                    type: 'string',
+                    custom: true,
+                    unique: true,
+                    createable: true,
+                    updateable: true
+                },
+                {
+                    name: 'Industry',
+                    label: 'Industry',
+                    type: 'picklist',
+                    createable: true,
+                    updateable: true,
+                    picklistValues: [{ value: 'Tech', label: 'Tech', active: true }]
+                },
+                {
+                    name: 'Summary__c',
+                    label: 'Summary',
+                    type: 'string',
+                    custom: true,
+                    calculated: true,
+                    createable: false,
+                    updateable: false
+                }
+            ]
+        };
+
+        const restRequestFn = jest.fn(async (path, method = 'GET') => {
+            if (method === 'POST' && path === '/sobjects/Account') {
+                return { body: { id: '0015g00000CLONEAA1', success: true } };
+            }
+            if (path.includes('0015g00000CLONEAA1')) {
+                return {
+                    body: {
+                        Id: '0015g00000CLONEAA1',
+                        Name: 'Acme Corp (Copy)',
+                        Ext_Code__c: null,
+                        Industry: 'Tech',
+                        Summary__c: 'Computed'
+                    }
+                };
+            }
+            return {
+                body: {
+                    Id: '0015g00000ABCDEAA5',
+                    Name: 'Acme Corp',
+                    Ext_Code__c: 'EXT-001',
+                    Industry: 'Tech',
+                    Summary__c: 'Computed'
+                }
+            };
+        });
+        const confirmWriteFn = jest.fn().mockResolvedValue(true);
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(describeWithCloneMeta);
+        el.restRequestFn = restRequestFn;
+        el.confirmWriteFn = confirmWriteFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const refreshHandler = jest.fn();
+        const modifiedHandler = jest.fn();
+        const selectedHandler = jest.fn();
+        const toastHandler = jest.fn();
+        el.addEventListener(RefreshEventName, refreshHandler);
+        el.addEventListener('recordsmodified', modifiedHandler);
+        el.addEventListener('recordselected', selectedHandler);
+        el.addEventListener(SHOW_TOAST_EVENT, toastHandler);
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+
+        const cloneBtn = el.shadowRoot.querySelector('button[data-action="clone-record"]');
+        expect(cloneBtn).not.toBeNull();
+        expect(cloneBtn.disabled).toBe(false);
+        cloneBtn.click();
+        await flushPromises();
+
+        // Clone Mode banner is shown and unique field is cleared
+        const banner = el.shadowRoot.querySelector('[data-section="clone-mode-banner"]');
+        expect(banner).not.toBeNull();
+        expect(banner.textContent).toContain('CLONE MODE');
+        expect(banner.textContent).toContain('Ext_Code__c');
+
+        // Non-createable fields are hidden by default (Createable Only)
+        expect(el.shadowRoot.querySelector('input.inline-input[data-field="Id"]')).toBeNull();
+        const nameInput = el.shadowRoot.querySelector('input.inline-input[data-field="Name"]');
+        const uniqueInput = el.shadowRoot.querySelector('input.inline-input[data-field="Ext_Code__c"]');
+        expect(nameInput).not.toBeNull();
+        expect(nameInput.value).toBe('Acme Corp');
+        expect(uniqueInput).not.toBeNull();
+        expect(uniqueInput.value).toBe('');
+
+        // Modify Name before creating clone
+        nameInput.value = 'Acme Corp (Copy)';
+        nameInput.dispatchEvent(new CustomEvent('input'));
+        await flushPromises();
+
+        const createCloneBtn = el.shadowRoot.querySelector('lightning-button[data-action="create-record-clone"]');
+        expect(createCloneBtn).not.toBeNull();
+        createCloneBtn.click();
+        await flushPromises(10);
+
+        expect(confirmWriteFn).toHaveBeenCalledWith({
+            operationType: 'record_clone',
+            objectName: 'Account',
+            recordCount: 1,
+            recordId: '0015g00000ABCDEAA5'
+        });
+        expect(restRequestFn).toHaveBeenCalledWith('/sobjects/Account', 'POST', {
+            Name: 'Acme Corp (Copy)',
+            Industry: 'Tech'
+        });
+        expect(refreshHandler).toHaveBeenCalledTimes(1);
+        expect(modifiedHandler.mock.calls[0][0].detail).toEqual({
+            recordIds: ['0015g00000CLONEAA1'],
+            objectName: 'Account',
+            action: 'create',
+            source: 'inspector'
+        });
+        expect(selectedHandler.mock.calls[0][0].detail).toEqual({ recordId: '0015g00000CLONEAA1' });
+        expect(toastHandler.mock.calls[0][0].detail.variant).toBe('success');
+        expect(el.shadowRoot.querySelector('[data-section="clone-mode-banner"]')).toBeNull();
+        expect(el.shadowRoot.textContent).toContain('0015g00000CLONEAA1');
+    });
+
+    it('simulates a cloned record via Savepoint dry-run with insert operation', async () => {
+        const describeForClone = {
+            name: 'Account',
+            label: 'Account',
+            createable: true,
+            fields: [
+                { name: 'Id', label: 'Account ID', type: 'id', createable: false, updateable: false },
+                { name: 'Name', label: 'Account Name', type: 'string', length: 255, createable: true, updateable: true }
+            ]
+        };
+        const simulateDmlFn = jest.fn(async () =>
+            JSON.stringify({
+                rolledBack: true,
+                operation: 'insert',
+                objectApiName: 'Account',
+                durationMs: 11,
+                summary: {
+                    total: 1,
+                    succeeded: 1,
+                    failed: 0,
+                    changedRecordCount: 1,
+                    totalFieldChanges: 1,
+                    automationChanges: 0,
+                    formulaChanges: 0
+                },
+                limits: {
+                    queries: { used: 0, max: 100, pct: 0 },
+                    queryRows: { used: 0, max: 50000, pct: 0 },
+                    dmlStatements: { used: 1, max: 150, pct: 0.7 },
+                    dmlRows: { used: 1, max: 10000, pct: 0 },
+                    cpuTimeMs: { used: 8, max: 10000, pct: 0.1 },
+                    heapSizeBytes: { used: 512, max: 6291456, pct: 0 }
+                },
+                rows: [
+                    {
+                        rowNumber: 1,
+                        recordId: '',
+                        success: true,
+                        action: 'Inserted',
+                        diffs: []
+                    }
+                ]
+            })
+        );
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(describeForClone);
+        el.restRequestFn = jest.fn().mockResolvedValue({ body: { Id: '0015g00000ABCDEAA5', Name: 'Acme Corp' } });
+        el.simulateDmlFn = simulateDmlFn;
+        document.body.appendChild(el);
+        await flushPromises();
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+
+        el.shadowRoot.querySelector('button[data-action="clone-record"]').click();
+        await flushPromises();
+
+        const simCloneBtn = el.shadowRoot.querySelector('lightning-button[data-action="simulate-record-clone"]');
+        expect(simCloneBtn).not.toBeNull();
+        simCloneBtn.click();
+        await flushPromises(10);
+
+        expect(simulateDmlFn).toHaveBeenCalledTimes(1);
+        const simReq = JSON.parse(simulateDmlFn.mock.calls[0][0].requestJson);
+        expect(simReq.operation).toBe('insert');
+        expect(simReq.objectApiName).toBe('Account');
+        expect(simReq.records).toEqual([{ Name: 'Acme Corp' }]);
+        expect(el.shadowRoot.querySelector('c-sf-simulation-drawer')).not.toBeNull();
+    });
+
+    it('keeps Clone Mode open on HTTP 400 validation error and disables Clone in Safe Mode or non-createable objects', async () => {
+        createRecord.mockClear();
+        const describeForClone = {
+            name: 'Account',
+            label: 'Account',
+            createable: true,
+            fields: [
+                { name: 'Id', label: 'Account ID', type: 'id', createable: false, updateable: false },
+                { name: 'Name', label: 'Account Name', type: 'string', length: 255, createable: true, updateable: true }
+            ]
+        };
+        const cloneErr = new Error('REQUIRED_FIELD_MISSING: Required fields are missing: [Name]');
+        cloneErr.status = 400;
+
+        const el = createElement('c-sf-record-inspector', { is: SfRecordInspector });
+        el.bridgeReady = true;
+        el.resolveObjectNameFn = jest.fn().mockResolvedValue('Account');
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue(describeForClone);
+        el.restRequestFn = jest.fn(async (path, method = 'GET') => {
+            if (method === 'POST') throw cloneErr;
+            return { body: { Id: '0015g00000ABCDEAA5', Name: 'Acme Corp' } };
+        });
+        document.body.appendChild(el);
+        await flushPromises();
+
+        const toastHandler = jest.fn();
+        el.addEventListener(SHOW_TOAST_EVENT, toastHandler);
+
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+
+        el.shadowRoot.querySelector('button[data-action="clone-record"]').click();
+        await flushPromises();
+
+        el.shadowRoot.querySelector('lightning-button[data-action="create-record-clone"]').click();
+        await flushPromises(8);
+
+        expect(createRecord).not.toHaveBeenCalled();
+        expect(el.shadowRoot.querySelector('[data-section="clone-mode-banner"]')).not.toBeNull();
+        expect(el.shadowRoot.querySelector('.error-banner').textContent).toContain('REQUIRED_FIELD_MISSING');
+        expect(toastHandler.mock.calls[0][0].detail.variant).toBe('error');
+
+        // Safe Mode disables Clone button
+        el.readOnlyMode = true;
+        await flushPromises();
+        expect(el.shadowRoot.querySelector('button[data-action="clone-record"]').disabled).toBe(true);
+
+        // Non-createable object disables Clone button even when readOnlyMode is false
+        el.readOnlyMode = false;
+        el.getObjectDescribeFn = jest.fn().mockResolvedValue({ ...describeForClone, createable: false });
+        await el.inspect('0015g00000ABCDEAA5');
+        await flushPromises();
+        expect(el.shadowRoot.querySelector('button[data-action="clone-record"]').disabled).toBe(true);
     });
 });

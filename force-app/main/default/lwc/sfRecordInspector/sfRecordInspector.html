@@ -354,6 +354,17 @@
                     <div class="oc-toolbar-group">
                         <button
                             type="button"
+                            class={cloneButtonClass}
+                            data-action="clone-record"
+                            onclick={handleStartCloneMode}
+                            disabled={isCloneButtonDisabled}
+                            title={cloneButtonTitle}
+                        >
+                            <lightning-icon icon-name="utility:copy" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Clone</span>
+                        </button>
+                        <button
+                            type="button"
                             class="oc-btn oc-adaptive-btn"
                             data-action="toggle-formula-playground"
                             onclick={handleToggleFormulaPlayground}
@@ -403,22 +414,60 @@
                         <button type="button" class={chipFormulaOnlyClass} onclick={handleToggleFormulaOnly}>
                             Formulas
                         </button>
-                        <button type="button" class={chipEditableOnlyClass} onclick={handleToggleEditableOnly}>
-                            Editable
-                        </button>
-                        <button
-                            type="button"
-                            class={chipInlineEditModeClass}
-                            onclick={handleToggleInlineEditMode}
-                            disabled={readOnlyMode}
-                            title="Toggle inline field editing"
-                        >
-                            <lightning-icon icon-name="utility:edit" size="xx-small"></lightning-icon>
-                            <span>{inlineEditModeLabel}</span>
-                        </button>
+                        <template lwc:if={isCloneMode}>
+                            <button
+                                type="button"
+                                class={chipCloneCreateableOnlyClass}
+                                data-action="toggle-clone-createable"
+                                onclick={handleToggleCloneCreateableOnly}
+                            >
+                                Createable Only
+                            </button>
+                        </template>
+                        <template lwc:else>
+                            <button type="button" class={chipEditableOnlyClass} onclick={handleToggleEditableOnly}>
+                                Editable
+                            </button>
+                            <button
+                                type="button"
+                                class={chipInlineEditModeClass}
+                                onclick={handleToggleInlineEditMode}
+                                disabled={readOnlyMode}
+                                title="Toggle inline field editing"
+                            >
+                                <lightning-icon icon-name="utility:edit" size="xx-small"></lightning-icon>
+                                <span>{inlineEditModeLabel}</span>
+                            </button>
+                        </template>
                     </div>
                 </div>
             </div>
+
+            <template lwc:if={isCloneMode}>
+                <div class="clone-mode-banner" data-section="clone-mode-banner">
+                    <div class="clone-mode-banner-info">
+                        <span class="type-badge clone-badge">CLONE MODE</span>
+                        <span>
+                            Cloning <strong>{inspectedObjectLabel}</strong> (
+                            <span class="mono">{inspectedRecordId}</span>) — edit createable fields below before
+                            inserting.
+                        </span>
+                        <template lwc:if={hasCloneClearedUniqueFields}>
+                            <span class="clone-unique-note">
+                                Cleared unique field(s): <span class="mono">{cloneClearedUniqueSummary}</span>
+                            </span>
+                        </template>
+                    </div>
+                    <button
+                        type="button"
+                        class="oc-btn"
+                        data-action="cancel-clone-banner"
+                        onclick={handleCancelCloneMode}
+                    >
+                        Cancel Clone
+                    </button>
+                </div>
+            </template>
 
             <template lwc:if={isFormulaPlaygroundOpen}>
                 <c-sf-formula-playground
@@ -438,7 +487,7 @@
             <template lwc:if={simulationDrawerOpen}>
                 <c-sf-simulation-drawer
                     mode="single"
-                    title="Record Edit Dry-Run Simulation"
+                    title={simulationDrawerTitle}
                     simulation-result={simulationResult}
                     log-analysis={simulationLogAnalysis}
                     captured-log={simulationCapturedLog}
@@ -448,9 +497,9 @@
                     pending-related-targets={simulationPendingRelatedTargets}
                     error-message={simulationError}
                     show-proceed-button="true"
-                    proceed-label="Apply &amp; Save Changes"
-                    proceed-disabled={isSaveRecordDisabled}
-                    onproceed={handleSaveInlineEdits}
+                    proceed-label={simulationProceedLabel}
+                    proceed-disabled={simulationProceedDisabled}
+                    onproceed={handleSimulationProceed}
                     oninspectrelated={handleInspectRelatedFromSim}
                     onopenlog={handleOpenCapturedLog}
                     onclose={handleCloseSimulation}
@@ -474,6 +523,12 @@
                                 <tr key={fld.apiName} class={fld.rowClass}>
                                     <td title={fld.helpText}>
                                         <strong>{fld.label}</strong>
+                                        <template lwc:if={fld.showRequiredBadge}>
+                                            <span class="type-badge required slds-m-left_xx-small">REQ</span>
+                                        </template>
+                                        <template lwc:if={fld.showUniqueBadge}>
+                                            <span class="type-badge unique slds-m-left_xx-small">UNIQUE</span>
+                                        </template>
                                         <template lwc:if={fld.helpText}>
                                             <div class="slds-text-color_weak" style="font-size: 0.7rem">
                                                 {fld.helpText}
@@ -598,7 +653,7 @@
                     </table>
                 </div>
 
-                <template lwc:if={hasDirtyRecordEdits}>
+                <template lwc:if={showStickyEditBar}>
                     <div class="sticky-save-bar">
                         <div>
                             <strong>{dirtyFieldCount} field(s) modified</strong> — Ready to save via REST PATCH / UI
@@ -632,6 +687,45 @@
                                 disabled={isSaveRecordDisabled}
                             >
                             </lightning-button>
+                        </div>
+                    </div>
+                </template>
+
+                <template lwc:if={isCloneMode}>
+                    <div class="sticky-clone-bar" data-section="sticky-clone-bar">
+                        <div>
+                            <strong>Clone {inspectedObjectName}</strong> — {clonePayloadFieldCount} createable field(s)
+                            populated &bull; Ready to insert via REST POST.
+                        </div>
+                        <div class="toolbar-group">
+                            <label class="sim-log-toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={captureSimulationLog}
+                                    onchange={handleToggleCaptureSimLog}
+                                />
+                                <span>Capture Debug Log</span>
+                            </label>
+                            <lightning-button
+                                label="Simulate Clone (Dry Run)"
+                                icon-name="utility:preview"
+                                data-action="simulate-record-clone"
+                                onclick={handleSimulateClone}
+                                disabled={isSimulateCloneDisabled}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Cancel Clone"
+                                data-action="cancel-record-clone"
+                                onclick={handleCancelCloneMode}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Create Clone"
+                                variant="brand"
+                                icon-name="utility:copy"
+                                data-action="create-record-clone"
+                                onclick={handleCreateClone}
+                                disabled={isCreateCloneDisabled}
+                            ></lightning-button>
                         </div>
                     </div>
                 </template>

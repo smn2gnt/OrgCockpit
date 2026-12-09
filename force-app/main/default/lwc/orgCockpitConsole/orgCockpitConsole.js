@@ -103,6 +103,7 @@ import {
     setUserDebugMode,
     setUserFrozen
 } from './userActionsService';
+import { deleteApexLogsInBatches, fetchAllApexLogIds } from './debugLogsService';
 
 export default class OrgCockpitConsole extends NavigationMixin(LightningElement) {
     _recordId;
@@ -196,6 +197,8 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
     // Debug Logs & Trace Flag Manager (Tab 5)
     @track isLoadingLogs = false;
     @track isLoadingLogBody = false;
+    @track isDeletingLogs = false;
+    @track deleteLogsProgress = '';
     @track logsError = '';
     @track debugLogs = [];
     @track logListFilter = '';
@@ -845,7 +848,13 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
         return (this.safetyModal.typedKeyword || '').trim() !== req;
     }
 
-    confirmWriteOperation({ operationType, objectName = 'Record', recordCount = 1, recordId = '' } = {}) {
+    confirmWriteOperation({
+        operationType,
+        objectName = 'Record',
+        recordCount = 1,
+        recordId = '',
+        scopeLabel = ''
+    } = {}) {
         if (operationType === 'simulate_dry_run') {
             if (!this.isProductionOrg) {
                 return Promise.resolve(true);
@@ -879,7 +888,8 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             return Promise.resolve(false);
         }
 
-        const isDelete = operationType === 'row_delete' || operationType === 'import_delete';
+        const isDelete =
+            operationType === 'row_delete' || operationType === 'import_delete' || operationType === 'logs_delete_all';
         const isJobAbort = operationType === 'job_abort';
         const isDestructive = isDelete || isJobAbort;
         if (!isDestructive && !this.isProductionOrg) {
@@ -915,6 +925,18 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             title = this.isProductionOrg ? 'Confirm Production Bulk Delete' : 'Confirm Bulk Delete';
             message = `Delete ${recordCount} ${objectName} record(s) in ${this.isProductionOrg ? `PRODUCTION (${orgLabel})` : orgLabel} (moved to Recycle Bin)?`;
             confirmLabel = `Delete ${recordCount} Record(s)`;
+        } else if (operationType === 'logs_delete_all') {
+            const scopeSuffix = scopeLabel ? ` ${scopeLabel}` : '';
+            title = this.isProductionOrg ? 'Confirm Production Delete All Logs' : 'Confirm Delete All Debug Logs';
+            message = `Permanently delete all ${recordCount} ApexLog record(s)${scopeSuffix} in ${
+                this.isProductionOrg ? `PRODUCTION (${orgLabel})` : orgLabel
+            }? This action cannot be undone.`;
+            confirmLabel = `Delete ${recordCount} Log(s)`;
+        } else if (operationType === 'record_clone') {
+            const sourceSuffix = recordId ? ` (cloned from ${recordId})` : '';
+            title = 'Confirm Production Record Clone';
+            message = `Create a new ${objectName} record${sourceSuffix} in PRODUCTION (${orgLabel})?`;
+            confirmLabel = 'Create Clone';
         } else if (operationType && operationType.startsWith('import_')) {
             const actionName = operationType.replace('import_', '').toUpperCase();
             title = `Confirm Production ${actionName}`;
@@ -3391,6 +3413,117 @@ export default class OrgCockpitConsole extends NavigationMixin(LightningElement)
             this.showToast('TraceFlag Error', this.logsError, 'error');
         } finally {
             this.isLoadingLogs = false;
+        }
+    }
+
+    get isLogsActionBusy() {
+        return this.isLoadingLogs || this.isDeletingLogs;
+    }
+
+    get isDeleteAllLogsDisabled() {
+        return this.isLoadingLogs || this.isDeletingLogs || !this.bridgeReady || this.isSafeMode;
+    }
+
+    get deleteAllLogsLabel() {
+        if (this.isDeletingLogs) {
+            return this.deleteLogsProgress || 'Deleting...';
+        }
+        if (this.logFilterUserId) {
+            return 'Delete User Logs';
+        }
+        return 'Delete All Logs';
+    }
+
+    get deleteAllLogsTitle() {
+        if (this.isSafeMode) {
+            return 'Read-Only Safe Mode is active. Unlock Safe Mode in the header to delete debug logs.';
+        }
+        if (this.logFilterUserId) {
+            return `Delete all Apex debug logs for ${this.logFilterUserName || 'filtered user'}`;
+        }
+        return 'Delete all Apex debug logs in this org';
+    }
+
+    async handleDeleteAllDebugLogs() {
+        if (this.isDeletingLogs || !this.bridgeReady) {
+            return;
+        }
+        if (this.isSafeMode) {
+            this.showToast(
+                'Safe Mode Active',
+                'Unlock Read-Only Safe Mode in the header before deleting debug logs.',
+                'warning'
+            );
+            return;
+        }
+
+        this.isDeletingLogs = true;
+        this.deleteLogsProgress = 'Counting logs...';
+        this.logsError = '';
+
+        try {
+            const logIds = await fetchAllApexLogIds(this.boundRestRequest, {
+                userId: this.logFilterUserId
+            });
+            if (logIds.length === 0) {
+                this.debugLogs = [];
+                if (!this.localLogMetadata) {
+                    this.selectedLogId = '';
+                    this.rawLogBody = '';
+                }
+                this.showToast('No Debug Logs Found', 'There are no Apex debug logs to delete.', 'info');
+                return;
+            }
+
+            const scopeLabel = this.logFilterUserId ? `for ${this.logFilterUserName || this.logFilterUserId}` : '';
+            const allowed = await this.confirmWriteOperation({
+                operationType: 'logs_delete_all',
+                objectName: 'ApexLog',
+                recordCount: logIds.length,
+                scopeLabel
+            });
+            if (!allowed) {
+                return;
+            }
+
+            this.deleteLogsProgress = `Deleting 0 / ${logIds.length}...`;
+            const summary = await deleteApexLogsInBatches(this.boundRestRequest, logIds, {
+                onProgress: ({ processed, total }) => {
+                    this.deleteLogsProgress = `Deleting ${processed} / ${total}...`;
+                }
+            });
+
+            const deletedSet = new Set(logIds);
+            if (this.selectedLogId && !this.localLogMetadata && deletedSet.has(this.selectedLogId)) {
+                this.selectedLogId = '';
+                this.rawLogBody = '';
+            }
+            deletedSet.forEach((id) => this._seenExceptionLogIds.delete(id));
+
+            if (summary.failed === 0) {
+                this.showToast('Debug Logs Deleted', `Deleted ${summary.deleted} debug log(s).`, 'success');
+            } else if (summary.deleted > 0) {
+                const detail = summary.errors[0] || 'Some logs could not be deleted.';
+                this.logsError = detail;
+                this.showToast(
+                    'Partially Deleted Logs',
+                    `Deleted ${summary.deleted} of ${summary.total} log(s). ${summary.failed} failed: ${detail}`,
+                    'warning'
+                );
+            } else {
+                const detail = summary.errors[0] || 'Unable to delete debug logs.';
+                this.logsError = detail;
+                this.showToast('Delete Logs Failed', detail, 'error');
+            }
+
+            await this.handleRefreshDebugLogs();
+        } catch (err) {
+            const msg = 'Error deleting debug logs: ' + (err.message || String(err));
+            this.logsError = msg;
+            this.showToast('Delete Logs Failed', msg, 'error');
+        } finally {
+            this.isDeletingLogs = false;
+            this.deleteLogsProgress = '';
         }
     }
 
