@@ -1,0 +1,86 @@
+<template>
+    <div class="cmd-backdrop" onclick={handleClose} role="dialog" aria-modal="true" aria-label="Command Palette">
+        <div class="cmd-modal" onclick={handleModalClick}>
+            <div class="cmd-search-bar">
+                <lightning-icon icon-name="utility:search" size="x-small"></lightning-icon>
+                <input
+                    type="text"
+                    class="cmd-search-input"
+                    placeholder="Search records, objects, users, queries, Record IDs, or commands..."
+                    value={searchTerm}
+                    oninput={handleSearchInput}
+                    onkeydown={handleKeyDown}
+                />
+                <template lwc:if={envNoticeLabel}>
+                    <span class="cmd-env-pill">{envNoticeLabel}</span>
+                </template>
+                <button type="button" class="cmd-esc-btn" onclick={handleClose} title="Close (Escape)">ESC</button>
+            </div>
+
+            <div class="cmd-categories">
+                <div class="cmd-cat-list">
+                    <template for:each={categoryTabs} for:item="cat">
+                        <button
+                            key={cat.key}
+                            type="button"
+                            class={cat.chipClass}
+                            data-cat={cat.key}
+                            onclick={handleCategoryClick}
+                        >
+                            {cat.label}
+                        </button>
+                    </template>
+                </div>
+                <span class="cmd-hints">
+                    Prefixes: <code>find</code> &bull; <code>meta</code> &bull; <code>soql</code> &bull;
+                    <code>import</code> &bull; <code>login</code>
+                </span>
+            </div>
+
+            <div class="cmd-results">
+                <template lwc:if={searchingBannerText}>
+                    <div class="cmd-searching-note">{searchingBannerText}</div>
+                </template>
+
+                <template lwc:if={hasCommands}>
+                    <template for:each={computedCommands} for:item="cmd">
+                        <button
+                            key={cmd.id}
+                            type="button"
+                            class={cmd.itemClass}
+                            data-id={cmd.id}
+                            data-index={cmd.index}
+                            onclick={handleItemClick}
+                            onmouseenter={handleItemMouseEnter}
+                        >
+                            <div class="cmd-item-main">
+                                <div class="cmd-item-title-row">
+                                    <span class="cmd-item-cat">{cmd.categoryLabel}</span>
+                                    <span class="cmd-item-title">{cmd.title}</span>
+                                </div>
+                                <template lwc:if={cmd.subtitle}>
+                                    <div class="cmd-item-sub">{cmd.subtitle}</div>
+                                </template>
+                            </div>
+                            <template lwc:if={cmd.badge}>
+                                <span class="cmd-item-badge">{cmd.badge}</span>
+                            </template>
+                        </button>
+                    </template>
+                </template>
+                <template lwc:else>
+                    <div class="cmd-empty">
+                        No matching results. Search org records, SObjects, 15/18-char Record IDs, saved queries, or
+                        <code>login &lt;name&gt;</code>.
+                    </div>
+                </template>
+            </div>
+
+            <div class="cmd-footer">
+                <span><code>&uarr;</code><code>&darr;</code> Navigate</span>
+                <span><code>&crarr;</code> Execute</span>
+                <span><code>ESC</code> Close</span>
+            </div>
+        </div>
+    </div>
+</template>

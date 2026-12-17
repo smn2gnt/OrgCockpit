@@ -1,0 +1,65 @@
+<template>
+    <div class="oc-menu-wrap" onkeydown={handleKeyDown}>
+        <button
+            type="button"
+            class={triggerClass}
+            onclick={handleToggle}
+            disabled={disabled}
+            aria-haspopup="menu"
+            aria-expanded={isOpen}
+            aria-label={computedAriaLabel}
+            title={computedTitle}
+            data-action="menu-trigger"
+        >
+            <template lwc:if={iconName}>
+                <lightning-icon icon-name={iconName} size="xx-small"></lightning-icon>
+            </template>
+            <template lwc:if={label}>
+                <span class={labelClass}>{label}</span>
+            </template>
+            <template lwc:if={showCaret}>
+                <span class="oc-menu-caret" aria-hidden="true">&#9662;</span>
+            </template>
+        </button>
+
+        <template lwc:if={isOpen}>
+            <div class="oc-menu-backdrop" onclick={handleClose}></div>
+            <div class={menuPanelClass} role="menu" aria-label={computedAriaLabel}>
+                <template for:each={computedItems} for:item="item">
+                    <template lwc:if={item.dividerBefore}>
+                        <div key={item.dividerKey} class="oc-menu-divider" role="separator"></div>
+                    </template>
+                    <button
+                        key={item.id}
+                        type="button"
+                        class={item.itemClass}
+                        role="menuitem"
+                        data-id={item.id}
+                        disabled={item.disabled}
+                        onclick={handleSelectItem}
+                        title={item.title}
+                    >
+                        <span class="oc-menu-item-main">
+                            <template lwc:if={item.iconName}>
+                                <lightning-icon
+                                    icon-name={item.iconName}
+                                    size="xx-small"
+                                    class="oc-menu-item-icon"
+                                ></lightning-icon>
+                            </template>
+                            <span class="oc-menu-item-text">
+                                <span class="oc-menu-item-label">{item.label}</span>
+                                <template lwc:if={item.description}>
+                                    <span class="oc-menu-item-desc">{item.description}</span>
+                                </template>
+                            </span>
+                        </span>
+                        <template lwc:if={item.active}>
+                            <span class="oc-menu-check" aria-hidden="true">&#10003;</span>
+                        </template>
+                    </button>
+                </template>
+            </div>
+        </template>
+    </div>
+</template>

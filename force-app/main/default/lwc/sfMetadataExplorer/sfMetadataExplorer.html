@@ -1,0 +1,267 @@
+<template>
+    <div class="devtools-body">
+        <div class="split-layout">
+            <div class="panel-card">
+                <div class="slds-m-bottom_small">
+                    <input
+                        type="search"
+                        class="inline-input object-search-input"
+                        placeholder="Search Object Name, Label, or Key Prefix (001)..."
+                        aria-label="Search Object Name, Label, or Key Prefix"
+                        oninput={handleObjectSearchChange}
+                        onkeydown={handleObjectSearchKeyDown}
+                    />
+                    <div class="toolbar-group slds-m-top_x-small">
+                        <button type="button" class={chipObjCustomOnlyClass} onclick={handleToggleObjCustomOnly}>
+                            Custom Only
+                        </button>
+                        <span class="slds-text-color_weak" style="font-size: 0.75rem">{objectCountLabel}</span>
+                    </div>
+                </div>
+
+                <div class="sidebar-list">
+                    <template for:each={filteredObjectsList} for:item="obj">
+                        <div
+                            key={obj.name}
+                            class={obj.itemClass}
+                            data-name={obj.name}
+                            onclick={handleSelectMetadataObject}
+                        >
+                            <div>
+                                <div>{obj.label}</div>
+                                <div class="mono slds-text-color_weak">{obj.name}</div>
+                            </div>
+                            <template lwc:if={obj.keyPrefix}>
+                                <span class="type-badge">{obj.keyPrefix}</span>
+                            </template>
+                        </div>
+                    </template>
+                    <template lwc:if={hasNoMatchingObjects}>
+                        <div class="sidebar-empty">No matching objects found.</div>
+                    </template>
+                    <template lwc:if={hasMoreFilteredObjects}>
+                        <button type="button" class="sidebar-more-btn" onclick={handleShowMoreObjects}>
+                            {showMoreObjectsLabel}
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="panel-card">
+                <template lwc:if={isDescribingObject}>
+                    <div class="empty-state oc-loading-panel oc-loading-delayed" role="status" aria-live="polite">
+                        <span class="oc-spinner oc-spinner-md" aria-hidden="true"></span>
+                        <p>Describing {selectedMetaObjectName} via getObjectInfo &amp; REST Describe...</p>
+                    </div>
+                </template>
+
+                <template lwc:elseif={hasObjectMetadata}>
+                    <div class="oc-toolbar slds-m-bottom_x-small">
+                        <div class="oc-toolbar-group">
+                            <h2 class="slds-text-heading_small">
+                                <strong>{objectMetadata.label}</strong> ({objectMetadata.name})
+                            </h2>
+                            <template lwc:if={objectMetadata.keyPrefix}>
+                                <span class="type-badge">Prefix: {objectMetadata.keyPrefix}</span>
+                            </template>
+                            <span class="type-badge">{objectMetadata.fields.length} Fields</span>
+                            <span class="type-badge">{objectMetadata.childRelationships.length} Child Rels</span>
+                            <span class="type-badge">{objectMetadata.recordTypes.length} Record Types</span>
+                        </div>
+                        <div class="oc-toolbar-group">
+                            <lightning-button
+                                label="SOQL"
+                                variant="brand"
+                                icon-name="utility:database"
+                                onclick={handleGenerateSoqlFromMetadata}
+                                title="Open in Data Export (SOQL)"
+                            >
+                            </lightning-button>
+                            <c-sf-action-menu
+                                label="Actions"
+                                icon-name="utility:threedots"
+                                adaptive-label
+                                data-action="metadata-actions-menu"
+                                items={metadataActionsMenuItems}
+                                onselect={handleMetadataActionsMenuSelect}
+                            ></c-sf-action-menu>
+                        </div>
+                    </div>
+
+                    <div class="oc-toolbar slds-m-bottom_small">
+                        <div class="oc-segmented" role="tablist" aria-label="Object Metadata Sections">
+                            <button
+                                type="button"
+                                class={metaSubFieldsClass}
+                                data-sub="fields"
+                                onclick={handleMetaSubTabChange}
+                            >
+                                Fields ({objectMetadata.fields.length})
+                            </button>
+                            <button
+                                type="button"
+                                class={metaSubChildrenClass}
+                                data-sub="children"
+                                onclick={handleMetaSubTabChange}
+                            >
+                                Child Rels ({objectMetadata.childRelationships.length})
+                            </button>
+                            <button
+                                type="button"
+                                class={metaSubRecordTypesClass}
+                                data-sub="recordTypes"
+                                onclick={handleMetaSubTabChange}
+                            >
+                                Record Types ({objectMetadata.recordTypes.length})
+                            </button>
+                            <button
+                                type="button"
+                                class={metaSubFormulaClass}
+                                data-sub="formula"
+                                onclick={handleMetaSubTabChange}
+                            >
+                                Formula
+                            </button>
+                        </div>
+                        <template lwc:if={isMetaSubFields}>
+                            <input
+                                type="search"
+                                class="inline-input meta-field-filter-input oc-input-flex"
+                                placeholder="Filter fields, formulas, or picklist values..."
+                                aria-label="Filter fields, formulas, or picklist values"
+                                oninput={handleMetaFieldFilterChange}
+                                onkeydown={handleMetaFieldFilterKeyDown}
+                            />
+                        </template>
+                    </div>
+
+                    <template lwc:if={isMetaSubFields}>
+                        <div class="table-scroll-container">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Field Label</th>
+                                        <th>API Name</th>
+                                        <th>Type / Length</th>
+                                        <th>Attributes</th>
+                                        <th>Formula / Picklist Values / References</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={filteredMetaFields} for:item="mf">
+                                        <tr key={mf.name}>
+                                            <td>
+                                                <strong>{mf.label}</strong>
+                                                <template lwc:if={mf.inlineHelpText}>
+                                                    <div class="slds-text-color_weak" style="font-size: 0.7rem">
+                                                        {mf.inlineHelpText}
+                                                    </div>
+                                                </template>
+                                            </td>
+                                            <td class="api-name-cell">{mf.name}</td>
+                                            <td><span class={mf.badgeClass}>{mf.typeDisplay}</span></td>
+                                            <td><span class="mono">{mf.attributesSummary}</span></td>
+                                            <td>
+                                                <template lwc:if={mf.calculatedFormula}>
+                                                    <div class="mono formula-code-text">
+                                                        <strong>Formula:</strong> {mf.calculatedFormula}
+                                                        <button
+                                                            type="button"
+                                                            class="meta-test-fx-btn"
+                                                            data-formula={mf.calculatedFormula}
+                                                            onclick={handleTestFormulaInPlayground}
+                                                            title="Test &amp; edit this formula live in Formula Playground"
+                                                        >
+                                                            Test in Playground
+                                                        </button>
+                                                    </div>
+                                                </template>
+                                                <template lwc:if={mf.picklistSummary}>
+                                                    <div class="mono">
+                                                        <strong>Picklist ({mf.picklistCount}):</strong>
+                                                        {mf.picklistSummary}
+                                                    </div>
+                                                </template>
+                                                <template lwc:if={mf.referenceSummary}>
+                                                    <div class="mono"><strong>Ref:</strong> {mf.referenceSummary}</div>
+                                                </template>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                            <template lwc:if={hasMoreFilteredFields}>
+                                <button type="button" class="sidebar-more-btn" onclick={handleShowMoreFields}>
+                                    {showMoreFieldsLabel}
+                                </button>
+                            </template>
+                        </div>
+                    </template>
+
+                    <template lwc:if={isMetaSubChildren}>
+                        <div class="table-scroll-container">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Relationship Name (Subquery)</th>
+                                        <th>Child SObject</th>
+                                        <th>Child Field</th>
+                                        <th>Cascade Delete</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={objectMetadata.childRelationships} for:item="cr">
+                                        <tr key={cr.key}>
+                                            <td class="api-name-cell">{cr.relationshipName}</td>
+                                            <td class="mono">{cr.childSObject}</td>
+                                            <td class="mono">{cr.field}</td>
+                                            <td>{cr.cascadeDelete}</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+
+                    <template lwc:if={isMetaSubRecordTypes}>
+                        <div class="table-scroll-container">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>DeveloperName</th>
+                                        <th>RecordTypeId (18-char)</th>
+                                        <th>Active</th>
+                                        <th>Default</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={objectMetadata.recordTypes} for:item="rt">
+                                        <tr key={rt.recordTypeId}>
+                                            <td><strong>{rt.name}</strong></td>
+                                            <td class="api-name-cell">{rt.developerName}</td>
+                                            <td class="mono">{rt.recordTypeId}</td>
+                                            <td>{rt.active}</td>
+                                            <td>{rt.defaultRecordTypeMapping}</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+
+                    <template lwc:if={isMetaSubFormula}>
+                        <c-sf-formula-playground
+                            object-api-name={objectMetadata.name}
+                            object-label={objectMetadata.label}
+                            fields-metadata={objectMetadata.fields}
+                            initial-formula={playgroundInitialFormula}
+                            evaluate-formula-fn={evaluateFormulaFn}
+                            oninspectrecord={handleInspectRecordFromFormula}
+                        ></c-sf-formula-playground>
+                    </template>
+                </template>
+            </div>
+        </div>
+    </div>
+</template>

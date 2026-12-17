@@ -1,0 +1,587 @@
+<template>
+    <div class={workspaceClass}>
+        <!-- Compact Popover Header -->
+        <template lwc:if={isCompact}>
+            <div class="compact-header">
+                <div class="compact-title-wrap">
+                    <lightning-icon icon-name="utility:people" size="x-small"></lightning-icon>
+                    <span class="compact-title">Quick User Actions</span>
+                </div>
+                <div class="compact-header-actions">
+                    <button
+                        type="button"
+                        class="compact-link-btn"
+                        onclick={handleExpandUsersTab}
+                        title="Open full Users tab"
+                    >
+                        Users Tab &#8599;
+                    </button>
+                    <button
+                        type="button"
+                        class="compact-close-btn"
+                        onclick={handleClosePopover}
+                        title="Close (Esc)"
+                        aria-label="Close Quick Users"
+                    >
+                        &times;
+                    </button>
+                </div>
+            </div>
+        </template>
+
+        <div class={layoutContainerClass}>
+            <!-- Search & Results Pane -->
+            <div class={searchPaneClass}>
+                <div class="search-controls">
+                    <div class="search-input-wrap">
+                        <lightning-icon
+                            icon-name="utility:search"
+                            size="xx-small"
+                            class="search-leading-icon"
+                        ></lightning-icon>
+                        <input
+                            type="search"
+                            class="user-search-input"
+                            placeholder="Search Name, Username, Alias, Email, or 005 ID..."
+                            value={localSearchTerm}
+                            oninput={handleSearchInput}
+                            onfocus={handleSearchFocus}
+                            onkeydown={handleSearchKeyDown}
+                        />
+                    </div>
+
+                    <div class="filter-toolbar">
+                        <div class="filter-chips">
+                            <button
+                                type="button"
+                                class={filterActiveChipClass}
+                                data-filter="active"
+                                onclick={handleActiveFilterClick}
+                            >
+                                Active
+                            </button>
+                            <button
+                                type="button"
+                                class={filterInactiveChipClass}
+                                data-filter="inactive"
+                                onclick={handleActiveFilterClick}
+                            >
+                                Inactive
+                            </button>
+                            <button
+                                type="button"
+                                class={filterAllChipClass}
+                                data-filter="all"
+                                onclick={handleActiveFilterClick}
+                            >
+                                All
+                            </button>
+                        </div>
+
+                        <template lwc:if={isFull}>
+                            <select
+                                class="user-type-select"
+                                onchange={handleUserTypeChange}
+                                aria-label="Filter by User Type"
+                            >
+                                <template for:each={userTypeOptions} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </template>
+                    </div>
+                </div>
+
+                <template lwc:if={searchError}>
+                    <div class="error-banner slds-m-top_x-small">{searchError}</div>
+                </template>
+
+                <template lwc:if={showResultsList}>
+                    <template lwc:if={isFull}>
+                        <div class="results-count-header">
+                            <span>{resultsHeadingLabel}</span>
+                            <template lwc:if={isSearching}>
+                                <span class="searching-note">Searching...</span>
+                            </template>
+                        </div>
+                    </template>
+
+                    <div class={resultsListClass}>
+                        <template lwc:if={hasSearchResults}>
+                            <template for:each={formattedSearchResults} for:item="usr">
+                                <button
+                                    key={usr.id}
+                                    type="button"
+                                    class={usr.itemClass}
+                                    data-id={usr.id}
+                                    onclick={handleSelectUserItem}
+                                >
+                                    <div class="result-main">
+                                        <div class="result-name">{usr.displayName}</div>
+                                        <div class="result-meta">{usr.metaSummary}</div>
+                                    </div>
+                                    <span class={usr.statusClass}>{usr.statusLabel}</span>
+                                </button>
+                            </template>
+                        </template>
+                        <template lwc:else>
+                            <div class="results-empty">{emptyResultsMessage}</div>
+                        </template>
+                    </div>
+                </template>
+            </div>
+
+            <!-- Selected User Inspector Card & Actions Pane -->
+            <div class={detailPaneClass}>
+                <template lwc:if={isLoadingUserDetail}>
+                    <div class="loading-box oc-loading-delayed" role="status" aria-live="polite">
+                        <span class="oc-spinner" aria-hidden="true"></span>
+                        <span>Loading user details...</span>
+                    </div>
+                </template>
+
+                <template lwc:if={hasSelectedUser}>
+                    <!-- Inspector-Style User Key/Value Table -->
+                    <div class="user-info-grid">
+                        <div class="info-label">Name</div>
+                        <div class="info-value info-value-wrap">
+                            <a
+                                class="info-link strong-link"
+                                href={selectedUser.urls.detailsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open User Details in Setup"
+                            >
+                                {selectedUser.name}
+                            </a>
+                            <template lwc:if={selectedAliasSuffix}>
+                                <span class="user-alias">{selectedAliasSuffix}</span>
+                            </template>
+                            <span class={activeStatusBadgeClass}>{activeStatusBadgeLabel}</span>
+                            <template lwc:if={showFrozenBadge}>
+                                <span class="status-badge frozen">Frozen</span>
+                            </template>
+                            <template lwc:if={showDebugModeBadge}>
+                                <span class="status-badge debug">Debug Mode</span>
+                            </template>
+                            <template lwc:if={hasActiveTraceFlag}>
+                                <span class="status-badge logs">Logs Active</span>
+                            </template>
+                        </div>
+
+                        <div class="info-label">Username</div>
+                        <div class="info-value info-value-inline">
+                            <span class="info-mono-truncate" title={selectedUser.username}
+                                >{selectedUser.username}</span
+                            >
+                            <button
+                                type="button"
+                                class="copy-icon-btn"
+                                data-copy={selectedUser.username}
+                                data-msg="Username copied!"
+                                onclick={handleCopyDataset}
+                                title="Copy Username"
+                                aria-label="Copy Username"
+                            >
+                                <lightning-icon icon-name="utility:copy" size="xx-small"></lightning-icon>
+                            </button>
+                        </div>
+
+                        <div class="info-label">Id</div>
+                        <div class="info-value info-value-inline">
+                            <button
+                                type="button"
+                                class="id-action-link"
+                                onclick={handleInspectUser}
+                                title="Open in Record All-Fields Inspector"
+                            >
+                                {selectedUser.id}
+                            </button>
+                            <button
+                                type="button"
+                                class="copy-icon-btn"
+                                onclick={handleCopyUserId}
+                                title="Copy 18-char User ID"
+                                aria-label="Copy 18-char User ID"
+                            >
+                                <lightning-icon icon-name="utility:copy" size="xx-small"></lightning-icon>
+                            </button>
+                        </div>
+
+                        <div class="info-label">E-mail</div>
+                        <div class="info-value">
+                            <span class="info-truncate" title={emailDisplay}>{emailDisplay}</span>
+                        </div>
+
+                        <div class="info-label">Profile</div>
+                        <div class="info-value">
+                            <template lwc:if={hasProfileLink}>
+                                <a
+                                    class="info-link"
+                                    href={selectedUser.urls.profileUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    {selectedUser.profileName}
+                                </a>
+                            </template>
+                            <template lwc:else>
+                                <span>—</span>
+                            </template>
+                        </div>
+
+                        <div class="info-label">Role</div>
+                        <div class="info-value">
+                            <template lwc:if={hasRoleLink}>
+                                <a
+                                    class="info-link"
+                                    href={selectedUser.urls.roleUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    {selectedUser.roleName}
+                                </a>
+                            </template>
+                            <template lwc:else>
+                                <span>—</span>
+                            </template>
+                        </div>
+
+                        <div class="info-label">Language</div>
+                        <div class="info-value info-value-inline">
+                            <span class="lang-flags" title={selectedUser.languageTooltip}>
+                                {selectedUser.languageFlag}
+                                <span class="lang-sep">|</span>
+                                {selectedUser.localeFlag}
+                            </span>
+                            <template lwc:if={showLanguageCodeLabel}>
+                                <span class="lang-codes">({languageCodePair})</span>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Segmented Pill Action Rows -->
+                    <div class="actions-stack">
+                        <!-- Row 1: Details | PSet | PSetG | Reset -->
+                        <div class="action-pill-row">
+                            <div class="segmented-pill-group">
+                                <a
+                                    class="seg-btn"
+                                    href={selectedUser.urls.detailsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    Details
+                                </a>
+                                <button
+                                    type="button"
+                                    class={psetBtnClass}
+                                    data-drawer="pset"
+                                    onclick={handleTogglePermDrawer}
+                                >
+                                    PSet{psetCountSuffix}
+                                </button>
+                                <button
+                                    type="button"
+                                    class={psetgBtnClass}
+                                    data-drawer="psetg"
+                                    onclick={handleTogglePermDrawer}
+                                >
+                                    PSetG{psetgCountSuffix}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="seg-btn seg-warn"
+                                    onclick={handleRequestReset}
+                                    disabled={isResetBtnDisabled}
+                                    title={resetButtonTitle}
+                                >
+                                    Reset
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Row 2: Enable/Extend Logs (+ Disable) | Enable/Disable Debug Mode -->
+                        <div class="action-pill-row">
+                            <div class="segmented-pill-group">
+                                <button
+                                    type="button"
+                                    class={logsBtnClass}
+                                    onclick={handleEnableLogs}
+                                    disabled={isLogsBtnDisabled}
+                                    title="Create or extend USER_DEBUG TraceFlag"
+                                >
+                                    {enableLogsLabel}
+                                </button>
+                                <template lwc:if={hasActiveTraceFlag}>
+                                    <button
+                                        type="button"
+                                        class="seg-btn seg-danger"
+                                        onclick={handleDisableLogs}
+                                        disabled={isLogsBtnDisabled}
+                                        title="Delete active USER_DEBUG TraceFlag(s)"
+                                    >
+                                        Disable
+                                    </button>
+                                </template>
+                                <button
+                                    type="button"
+                                    class={debugModeBtnClass}
+                                    onclick={handleToggleDebugMode}
+                                    disabled={isDebugModeBtnDisabled}
+                                    title={debugModeTooltip}
+                                >
+                                    {debugModeButtonLabel}
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Row 3: LoginAs | Freeze/Unfreeze | User Logs | Inspect -->
+                        <div class="action-pill-row">
+                            <div class="segmented-pill-group">
+                                <template lwc:if={canLoginAs}>
+                                    <a
+                                        class="seg-btn seg-primary"
+                                        href={selectedUser.urls.loginAsUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Log in as this user in a new tab"
+                                    >
+                                        LoginAs
+                                    </a>
+                                </template>
+                                <template lwc:else>
+                                    <button type="button" class="seg-btn" disabled title={loginAsDisabledReason}>
+                                        LoginAs
+                                    </button>
+                                </template>
+                                <button
+                                    type="button"
+                                    class={freezeBtnClass}
+                                    onclick={handleFreezeClick}
+                                    disabled={isFreezeBtnDisabled}
+                                    title={freezeButtonTitle}
+                                >
+                                    {freezeButtonLabel}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="seg-btn"
+                                    onclick={handleViewUserLogs}
+                                    title="Open Debug Logs tab filtered to this user"
+                                >
+                                    User Logs
+                                </button>
+                                <button
+                                    type="button"
+                                    class="seg-btn"
+                                    onclick={handleInspectUser}
+                                    title="Inspect all User fields in Record Inspector"
+                                >
+                                    Inspect
+                                </button>
+                            </div>
+
+                            <template lwc:if={hasMultipleNetworks}>
+                                <select
+                                    class="network-select"
+                                    onchange={handleNetworkChange}
+                                    aria-label="Experience Cloud Site"
+                                    title="Select Experience Cloud Site for LoginAs"
+                                >
+                                    <template for:each={networkOptions} for:item="net">
+                                        <option key={net.networkId} value={net.networkId} selected={net.selected}>
+                                            {net.name}
+                                        </option>
+                                    </template>
+                                </select>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Inline Confirmation Banner for Reset / Freeze -->
+                    <template lwc:if={showConfirmationBar}>
+                        <div class="confirm-banner">
+                            <span class="confirm-text">{confirmationMessage}</span>
+                            <div class="confirm-actions">
+                                <button
+                                    type="button"
+                                    class="confirm-danger-btn"
+                                    onclick={handleConfirmAction}
+                                    disabled={isActionBusy}
+                                >
+                                    {confirmActionButtonLabel}
+                                </button>
+                                <button type="button" class="confirm-cancel-btn" onclick={handleCancelConfirmation}>
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+
+                    <template lwc:if={actionError}>
+                        <div class="error-banner slds-m-top_x-small">{actionError}</div>
+                    </template>
+
+                    <!-- TraceFlag Active Status & Config Controls -->
+                    <template lwc:if={showTraceStrip}>
+                        <div class="trace-strip">
+                            <template lwc:if={hasActiveTraceFlag}>
+                                <div class="trace-active-pill">{traceSummaryText}</div>
+                            </template>
+
+                            <template lwc:if={isFull}>
+                                <div class="trace-config-row">
+                                    <label class="trace-config-item">
+                                        <span>Trace Duration:</span>
+                                        <select class="trace-select" onchange={handleDurationChange}>
+                                            <template for:each={traceDurationOptions} for:item="opt">
+                                                <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                                    {opt.label}
+                                                </option>
+                                            </template>
+                                        </select>
+                                    </label>
+                                    <template lwc:if={hasDebugLevelOptions}>
+                                        <label class="trace-config-item">
+                                            <span>Debug Level:</span>
+                                            <select class="trace-select" onchange={handleDebugLevelChange}>
+                                                <option value="" selected={isAutoDebugLevelSelected}>
+                                                    Auto (Default / OrgCockpit_Debug)
+                                                </option>
+                                                <template for:each={debugLevelOptions} for:item="dl">
+                                                    <option key={dl.id} value={dl.id} selected={dl.selected}>
+                                                        {dl.label}
+                                                    </option>
+                                                </template>
+                                            </select>
+                                        </label>
+                                    </template>
+                                    <span class="user-extra-meta">Last Login: {selectedUser.lastLoginLabel}</span>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+
+                    <!-- Inline Permission Set / Permission Set Group Manager -->
+                    <template lwc:if={isPermDrawerOpen}>
+                        <div class="perm-drawer">
+                            <div class="perm-drawer-header">
+                                <strong>{permDrawerTitle}</strong>
+                                <div class="perm-drawer-links">
+                                    <a
+                                        class="drawer-setup-link"
+                                        href={permDrawerSetupUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                    >
+                                        Open Setup &#8599;
+                                    </a>
+                                    <button
+                                        type="button"
+                                        class="compact-close-btn"
+                                        onclick={handleClosePermDrawer}
+                                        title="Close panel"
+                                        aria-label="Close permissions panel"
+                                    >
+                                        &times;
+                                    </button>
+                                </div>
+                            </div>
+
+                            <template lwc:if={permissionsError}>
+                                <div class="error-banner slds-m-bottom_x-small">{permissionsError}</div>
+                            </template>
+
+                            <div class="perm-assign-bar">
+                                <input
+                                    type="search"
+                                    class="perm-filter-input"
+                                    placeholder="Filter available..."
+                                    value={permPickerSearch}
+                                    oninput={handlePermPickerSearchInput}
+                                />
+                                <select
+                                    class="perm-select"
+                                    onchange={handleAssignSelectChange}
+                                    aria-label="Select permission to assign"
+                                >
+                                    <option value="" selected={isAssignEmptySelected}>-- Select to assign --</option>
+                                    <template for:each={availableAssignOptions} for:item="opt">
+                                        <option key={opt.id} value={opt.id} selected={opt.selected}>
+                                            {opt.display}
+                                        </option>
+                                    </template>
+                                </select>
+                                <button
+                                    type="button"
+                                    class="perm-assign-btn"
+                                    onclick={handleAssignPermClick}
+                                    disabled={isAssignDisabled}
+                                >
+                                    Assign
+                                </button>
+                            </div>
+
+                            <template lwc:if={isLoadingPermissions}>
+                                <div class="loading-box oc-loading-delayed" role="status" aria-live="polite">
+                                    <span class="oc-spinner" aria-hidden="true"></span>
+                                    <span>Loading assignments...</span>
+                                </div>
+                            </template>
+                            <template lwc:elseif={hasAssignedPerms}>
+                                <div class="perm-list">
+                                    <template for:each={currentAssignedPerms} for:item="perm">
+                                        <div key={perm.assignmentId} class="perm-item">
+                                            <div class="perm-item-main">
+                                                <a
+                                                    class="info-link"
+                                                    href={perm.setupUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                >
+                                                    {perm.label}
+                                                </a>
+                                                <template lwc:if={perm.apiName}>
+                                                    <span class="perm-api-name">{perm.apiName}</span>
+                                                </template>
+                                            </div>
+                                            <div class="perm-item-actions">
+                                                <template lwc:if={perm.expirationDate}>
+                                                    <span class="mini-badge">Exp: {perm.expirationDate}</span>
+                                                </template>
+                                                <button
+                                                    type="button"
+                                                    class="perm-remove-btn"
+                                                    data-id={perm.assignmentId}
+                                                    data-label={perm.label}
+                                                    onclick={handleRemovePermClick}
+                                                    disabled={isRemovePermDisabled}
+                                                    title="Remove assignment"
+                                                >
+                                                    &times;
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            </template>
+                            <template lwc:else>
+                                <div class="results-empty">{permEmptyMessage}</div>
+                            </template>
+                        </div>
+                    </template>
+                </template>
+
+                <template lwc:if={showEmptyDetailState}>
+                    <div class="empty-detail-state">
+                        <lightning-icon icon-name="utility:user" size="medium"></lightning-icon>
+                        <p>Select a user or search by Name, Username, Alias, Email, or <code>005</code> ID.</p>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+</template>

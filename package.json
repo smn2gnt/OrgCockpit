@@ -1,0 +1,48 @@
+{
+  "name": "orgcockpit",
+  "version": "0.1.0",
+  "description": "OrgCockpit — Native Salesforce Developer Tools in LWC: Record All-Fields Inspector, SOQL/SOSL Data Export, REST & Bulk API 2.0 Data Import, Metadata Explorer, Debug Logs, Platform Events/CDC, and Org Health.",
+  "license": "MIT",
+  "author": "Suman",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/smn2gnt/OrgCockpit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/smn2gnt/OrgCockpit/issues"
+  },
+  "homepage": "https://github.com/smn2gnt/OrgCockpit#readme",
+  "keywords": [
+    "salesforce",
+    "lwc",
+    "sfdx",
+    "developer-tools",
+    "soql",
+    "data-import",
+    "salesforce-inspector"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "lint": "eslint force-app/main/default/lwc",
+    "test": "npm run test:unit",
+    "test:unit": "sfdx-lwc-jest",
+    "test:unit:watch": "sfdx-lwc-jest --watch",
+    "test:unit:coverage": "sfdx-lwc-jest --coverage",
+    "prettier": "prettier --write \"**/*.{css,html,js,json,md,page,xml,yaml,yml}\"",
+    "prettier:verify": "prettier --check \"**/*.{css,html,js,json,md,page,xml,yaml,yml}\""
+  },
+  "devDependencies": {
+    "@lwc/eslint-plugin-lwc": "^3.0.0",
+    "@prettier/plugin-xml": "^3.4.2",
+    "@salesforce/eslint-config-lwc": "^4.1.2",
+    "@salesforce/eslint-plugin-lightning": "^2.0.0",
+    "@salesforce/sfdx-lwc-jest": "^7.9.0",
+    "eslint": "^9.20.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-import": "^2.31.0",
+    "eslint-plugin-jest": "^28.11.0",
+    "prettier": "^3.4.2"
+  }
+}

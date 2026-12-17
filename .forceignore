@@ -1,0 +1,25 @@
+# Exclude non-metadata files from Salesforce CLI source operations
+package.xml
+manifest/
+
+# LWC configuration & Jest tests
+**/jsconfig.json
+**/.eslintrc.json
+**/eslint.config.js
+**/__tests__/**
+
+# Project tooling, docs & scripts
+docs/
+scripts/
+config/
+.github/
+.vscode/
+package.json
+package-lock.json
+jest.config.js
+.prettierrc
+.prettierignore
+README.md
+LICENSE
+SECURITY.md
+CONTRIBUTING.md

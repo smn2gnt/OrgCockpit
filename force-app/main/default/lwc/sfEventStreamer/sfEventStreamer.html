@@ -1,0 +1,933 @@
+<template>
+    <div class="devtools-body">
+        <!-- 1. Subscription Control Bar -->
+        <div class="panel-card">
+            <div class="oc-toolbar slds-m-bottom_small">
+                <div class="oc-toolbar-group">
+                    <span class={empStatusBadgeClass}>{empStatusBadgeLabel}</span>
+                    <div class="oc-segmented" role="tablist" aria-label="Event Channel Categories">
+                        <template for:each={categoryTabs} for:item="cat">
+                            <button
+                                key={cat.key}
+                                type="button"
+                                class={cat.chipClass}
+                                data-category={cat.key}
+                                onclick={handleSelectCategory}
+                            >
+                                {cat.label}
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="oc-toolbar-group">
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
+                        onclick={handleRefreshCatalog}
+                        disabled={isLoadingCatalog}
+                        title="Refresh Discovery Catalog"
+                        data-action="refresh-catalog"
+                    >
+                        <lightning-icon icon-name="utility:refresh" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Refresh</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
+                        onclick={handleOpenPublisherPanel}
+                        title="Open Event Publisher"
+                        data-action="open-publisher"
+                    >
+                        <lightning-icon icon-name="utility:send" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Publisher</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="subscription-controls-grid">
+                <template lwc:if={isNotGenericCategory}>
+                    <div class="control-field">
+                        <label class="field-label">Filter Discovery Catalog</label>
+                        <input
+                            type="search"
+                            class="inline-input catalog-search-input"
+                            placeholder="Search events, CDC entities, or PushTopics..."
+                            value={catalogSearchTerm}
+                            oninput={handleCatalogSearchInput}
+                        />
+                    </div>
+                    <div class="control-field control-field-wide">
+                        <label class="field-label">Discovered Channel</label>
+                        <template lwc:if={hasCatalogOptions}>
+                            <select class="inline-input channel-select" onchange={handleCatalogSelectChange}>
+                                <template for:each={filteredCatalogOptions} for:item="opt">
+                                    <option key={opt.channel} value={opt.channel} selected={opt.selected}>
+                                        {opt.optionLabel}
+                                    </option>
+                                </template>
+                            </select>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-select-hint">
+                                No channels discovered in this category — enter a channel path directly &rarr;
+                            </div>
+                        </template>
+                    </div>
+                </template>
+
+                <div class="control-field control-field-wide">
+                    <label class="field-label">Channel Path</label>
+                    <input
+                        type="text"
+                        class="inline-input mono channel-path-input"
+                        placeholder={channelPathPlaceholder}
+                        value={channelInput}
+                        oninput={handleChannelInputChange}
+                    />
+                </div>
+
+                <div class="control-field">
+                    <label class="field-label">Replay ID</label>
+                    <select class="inline-input replay-mode-select" onchange={handleReplayModeChange}>
+                        <template for:each={replayModeOptions} for:item="opt">
+                            <option key={opt.value} value={opt.value} selected={opt.selected}>{opt.label}</option>
+                        </template>
+                    </select>
+                </div>
+
+                <template lwc:if={isCustomReplayMode}>
+                    <div class="control-field">
+                        <label class="field-label">Replay Value</label>
+                        <input
+                            type="number"
+                            class="inline-input mono replay-custom-input"
+                            placeholder="e.g. 12345"
+                            value={customReplayId}
+                            oninput={handleCustomReplayIdChange}
+                        />
+                    </div>
+                </template>
+
+                <div class="control-actions">
+                    <lightning-button
+                        label="Subscribe"
+                        variant="brand"
+                        icon-name="utility:add"
+                        onclick={handleSubscribe}
+                        disabled={isSubscribeDisabled}
+                    ></lightning-button>
+                </div>
+            </div>
+
+            <!-- Active Subscriptions Strip -->
+            <template lwc:if={hasActiveSubscriptions}>
+                <div class="active-subs-strip slds-m-top_small">
+                    <span class="field-label" style="margin: 0">Active Streams:</span>
+                    <template for:each={activeSubscriptions} for:item="sub">
+                        <span key={sub.channel} class="sub-chip">
+                            <span class="live-dot"></span>
+                            <span class="mono">{sub.channel}</span>
+                            <span class="sub-meta">{sub.badgeLabel} &bull; {sub.eventCount}</span>
+                            <button
+                                type="button"
+                                class="sub-close-btn"
+                                data-channel={sub.channel}
+                                onclick={handleUnsubscribeOne}
+                                title="Unsubscribe from this channel"
+                            >
+                                &times;
+                            </button>
+                        </span>
+                    </template>
+                    <button type="button" class="icon-btn danger" onclick={handleUnsubscribeAll}>
+                        Unsubscribe All
+                    </button>
+                </div>
+            </template>
+        </div>
+
+        <template lwc:if={empErrorMessage}>
+            <div class="error-banner toolbar-row">
+                <span><strong>Streaming Error:</strong> {empErrorMessage}</span>
+                <button type="button" class="icon-btn" onclick={handleDismissEmpError}>Dismiss</button>
+            </div>
+        </template>
+
+        <!-- 2. Split Stream (Left) + Inspector / Diff / Publisher Workbench (Right) -->
+        <div class="streamer-split-layout">
+            <!-- LEFT: Live Event Stream + Filtering -->
+            <div class="panel-card stream-pane">
+                <div class="oc-toolbar slds-m-bottom_x-small">
+                    <div class="oc-toolbar-group">
+                        <lightning-button
+                            label={pauseToggleLabel}
+                            variant={pauseToggleVariant}
+                            icon-name={pauseToggleIcon}
+                            onclick={handleTogglePause}
+                        ></lightning-button>
+                        <button
+                            type="button"
+                            class="oc-btn oc-btn-icon"
+                            onclick={handleClearEvents}
+                            title="Clear Events"
+                            aria-label="Clear Events"
+                            data-action="clear-events"
+                        >
+                            <lightning-icon icon-name="utility:clear" size="xx-small"></lightning-icon>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
+                            onclick={handleExportStreamJson}
+                            title="Export Stream JSON"
+                            data-action="export-stream-json"
+                        >
+                            <lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Export JSON</span>
+                        </button>
+                    </div>
+                    <span class="mono slds-text-color_weak">{streamCountLabel}</span>
+                </div>
+
+                <template lwc:if={hasQueuedEvents}>
+                    <div class="pause-banner slds-m-bottom_x-small">
+                        Stream paused &mdash; {queuedEvents.length} incoming event(s) buffered. Click
+                        <strong>Resume</strong> to flush into the feed.
+                    </div>
+                </template>
+
+                <!-- Live Payload Filter Bar -->
+                <div class="filter-bar slds-m-bottom_x-small">
+                    <div class="filter-input-row">
+                        <input
+                            type="search"
+                            class="inline-input mono stream-filter-input"
+                            placeholder="Filter text or expression (e.g. Status__c=Shipped, Amount__c>100, ChangeEventHeader.changeType=UPDATE)..."
+                            value={filterQuery}
+                            oninput={handleFilterQueryChange}
+                        />
+                        <button
+                            type="button"
+                            class={filterRegexBtnClass}
+                            onclick={handleToggleFilterRegex}
+                            title="Toggle Regular Expression filter mode"
+                        >
+                            .* Regex
+                        </button>
+                    </div>
+                    <template lwc:if={hasFilterError}>
+                        <div class="filter-error-hint">Regex error: {filterErrorMessage}</div>
+                    </template>
+
+                    <div class="chip-strip slds-m-top_xx-small">
+                        <template for:each={channelFilterChips} for:item="ch">
+                            <button
+                                key={ch.key}
+                                type="button"
+                                class={ch.chipClass}
+                                data-channel={ch.key}
+                                onclick={handleSelectChannelFilter}
+                            >
+                                {ch.label}
+                            </button>
+                        </template>
+                    </div>
+
+                    <div class="chip-strip slds-m-top_xx-small">
+                        <template for:each={changeTypeFilterChips} for:item="ct">
+                            <button
+                                key={ct.key}
+                                type="button"
+                                class={ct.chipClass}
+                                data-changetype={ct.key}
+                                onclick={handleSelectChangeTypeFilter}
+                            >
+                                {ct.label}
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Event Feed List -->
+                <div class="stream-list">
+                    <template lwc:if={hasFilteredEvents}>
+                        <template for:each={filteredEvents} for:item="evt">
+                            <div key={evt.id} class={evt.rowClass} data-id={evt.id} onclick={handleSelectStreamEvent}>
+                                <div class="stream-row-top">
+                                    <div class="toolbar-group">
+                                        <span class="mono seq-tag">#{evt.seq}</span>
+                                        <span class="mono slds-text-color_weak">{evt.formattedTime}</span>
+                                        <span class="channel-tag mono">{evt.channel}</span>
+                                        <span class={evt.changeTypeBadgeClass}>{evt.changeType}</span>
+                                        <span class="type-badge">{evt.replayLabel}</span>
+                                    </div>
+                                    <div class="toolbar-group">
+                                        <button
+                                            type="button"
+                                            class={evt.diffABtnClass}
+                                            data-id={evt.id}
+                                            onclick={handleSetDiffA}
+                                            title="Set as Diff Base (Event A)"
+                                        >
+                                            Set A
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class={evt.diffBBtnClass}
+                                            data-id={evt.id}
+                                            onclick={handleSetDiffB}
+                                            title="Set as Diff Target (Event B)"
+                                        >
+                                            Set B
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="icon-btn"
+                                            data-id={evt.id}
+                                            onclick={handleDiffWithPrevious}
+                                            title="Compare with immediately preceding event"
+                                        >
+                                            Diff Prev
+                                        </button>
+                                        <template lwc:if={evt.canReplay}>
+                                            <button
+                                                type="button"
+                                                class="icon-btn"
+                                                data-id={evt.id}
+                                                onclick={handleReplayInPublisher}
+                                                title="Load this payload into Publish Event composer"
+                                            >
+                                                Replay
+                                            </button>
+                                        </template>
+                                    </div>
+                                </div>
+                                <div class="stream-row-summary mono">{evt.summary}</div>
+                                <template lwc:if={evt.hasRecordIds}>
+                                    <div class="stream-row-records">
+                                        <span class="slds-text-color_weak" style="font-size: 0.7rem">Records:</span>
+                                        <template for:each={evt.recordChips} for:item="rid">
+                                            <button
+                                                key={rid}
+                                                type="button"
+                                                class="id-link"
+                                                data-record-id={rid}
+                                                onclick={handleInspectRecordId}
+                                                title="Open in Record All-Fields Inspector"
+                                            >
+                                                {rid}
+                                            </button>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </template>
+                    <template lwc:elseif={hasEvents}>
+                        <div class="empty-state">
+                            <p>No captured events match the current payload/channel filter.</p>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <lightning-icon icon-name="utility:broadcast" size="medium"></lightning-icon>
+                            <p class="slds-m-top_small">
+                                Subscribe to a Platform Event, CDC, or PushTopic channel above to stream live events.
+                            </p>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- RIGHT: Tabbed Workbench (Event Inspector | JSON Diff | Publish Event) -->
+            <div class="panel-card workbench-pane">
+                <div class="workbench-tabs slds-m-bottom_small">
+                    <button
+                        type="button"
+                        class={rightInspectorTabClass}
+                        data-tab="inspector"
+                        onclick={handleSwitchRightTab}
+                    >
+                        Event Inspector
+                    </button>
+                    <button type="button" class={rightDiffTabClass} data-tab="diff" onclick={handleSwitchRightTab}>
+                        JSON Diff
+                    </button>
+                    <button
+                        type="button"
+                        class={rightPublisherTabClass}
+                        data-tab="publisher"
+                        onclick={handleSwitchRightTab}
+                    >
+                        Publish Event
+                    </button>
+                </div>
+
+                <!-- RIGHT TAB 1: EVENT INSPECTOR -->
+                <template lwc:if={isRightInspector}>
+                    <template lwc:if={hasSelectedEvent}>
+                        <div class="inspector-meta-card slds-m-bottom_small">
+                            <div class="toolbar-row">
+                                <div class="toolbar-group">
+                                    <span class="channel-tag mono">{selectedEvent.channel}</span>
+                                    <span class={selectedEvent.changeTypeBadgeClass}>{selectedEvent.changeType}</span>
+                                    <span class="type-badge">Replay: {selectedEvent.replayId}</span>
+                                    <span class="mono slds-text-color_weak">{selectedEvent.formattedTime}</span>
+                                </div>
+                                <div class="toolbar-group">
+                                    <button type="button" class="icon-btn" onclick={handleCopySelectedEventJson}>
+                                        Copy JSON
+                                    </button>
+                                    <button type="button" class="icon-btn" onclick={handleDiffWithPrevious}>
+                                        Diff vs. Previous
+                                    </button>
+                                    <template lwc:if={selectedEventCanReplay}>
+                                        <button type="button" class="icon-btn" onclick={handleReplayInPublisher}>
+                                            Load in Publisher
+                                        </button>
+                                    </template>
+                                    <template lwc:if={selectedEventMetadataObjectName}>
+                                        <button type="button" class="icon-btn" onclick={handleInspectSelectedMetadata}>
+                                            Metadata
+                                        </button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <template lwc:if={selectedEvent.eventUuid}>
+                                <div class="mono slds-m-top_xx-small slds-text-color_weak" style="font-size: 0.72rem">
+                                    EventUuid: {selectedEvent.eventUuid}
+                                </div>
+                            </template>
+
+                            <template lwc:if={selectedEventHasCdcMeta}>
+                                <div class="cdc-details-box slds-m-top_x-small">
+                                    <template lwc:if={selectedEvent.entityName}>
+                                        <div>
+                                            <strong>Entity:</strong>
+                                            <span class="mono">{selectedEvent.entityName}</span>
+                                        </div>
+                                    </template>
+                                    <template lwc:if={selectedEvent.recordIds.length}>
+                                        <div class="toolbar-group">
+                                            <strong>Record IDs:</strong>
+                                            <template for:each={selectedEvent.recordIds} for:item="rid">
+                                                <button
+                                                    key={rid}
+                                                    type="button"
+                                                    class="id-link"
+                                                    data-record-id={rid}
+                                                    onclick={handleInspectRecordId}
+                                                >
+                                                    {rid}
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template lwc:if={selectedEvent.changedFields.length}>
+                                        <div class="toolbar-group">
+                                            <strong>Changed Fields:</strong>
+                                            <template for:each={selectedEvent.changedFields} for:item="cf">
+                                                <span key={cf} class="type-badge badge-update">{cf}</span>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template lwc:if={selectedEvent.nulledFields.length}>
+                                        <div class="toolbar-group">
+                                            <strong>Nulled Fields:</strong>
+                                            <template for:each={selectedEvent.nulledFields} for:item="nf">
+                                                <span key={nf} class="type-badge badge-delete">{nf}</span>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template lwc:if={selectedEvent.commitUser}>
+                                        <div class="mono" style="font-size: 0.72rem">
+                                            <strong>Commit User:</strong> {selectedEvent.commitUser}
+                                            <template lwc:if={selectedEvent.transactionKey}>
+                                                &bull; <strong>Txn:</strong> {selectedEvent.transactionKey}
+                                            </template>
+                                        </div>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+
+                        <div class="toolbar-row slds-m-bottom_x-small">
+                            <div class="toolbar-group">
+                                <button
+                                    type="button"
+                                    class={inspectorPayloadChipClass}
+                                    data-scope="payload"
+                                    onclick={handleSelectInspectorScope}
+                                >
+                                    Payload Only
+                                </button>
+                                <button
+                                    type="button"
+                                    class={inspectorEnvelopeChipClass}
+                                    data-scope="envelope"
+                                    onclick={handleSelectInspectorScope}
+                                >
+                                    Full CometD Envelope
+                                </button>
+                            </div>
+                        </div>
+
+                        <pre class="json-viewer">{selectedEventFormattedJson}</pre>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>
+                                Select any captured event on the left to inspect its structured metadata and JSON
+                                payload.
+                            </p>
+                            <div class="slds-m-top_small">
+                                <lightning-button
+                                    label="Open Publish Event Composer"
+                                    variant="brand"
+                                    icon-name="utility:send"
+                                    onclick={handleOpenPublisherPanel}
+                                ></lightning-button>
+                            </div>
+                        </div>
+                    </template>
+                </template>
+
+                <!-- RIGHT TAB 2: JSON DIFF -->
+                <template lwc:if={isRightDiff}>
+                    <div class="diff-controls slds-m-bottom_small">
+                        <div class="diff-picker-grid">
+                            <div class="control-field">
+                                <label class="field-label">Event A (Base)</label>
+                                <select class="inline-input diff-select-a" onchange={handleDiffSelectAChange}>
+                                    <option value="">-- Select Base Event A --</option>
+                                    <template for:each={diffEventOptionsA} for:item="opt">
+                                        <option key={opt.id} value={opt.id} selected={opt.selected}>{opt.label}</option>
+                                    </template>
+                                </select>
+                            </div>
+                            <button
+                                type="button"
+                                class="icon-btn diff-swap-btn"
+                                onclick={handleSwapDiffEvents}
+                                title="Swap Event A and Event B"
+                            >
+                                &#8644; Swap
+                            </button>
+                            <div class="control-field">
+                                <label class="field-label">Event B (Target)</label>
+                                <select class="inline-input diff-select-b" onchange={handleDiffSelectBChange}>
+                                    <option value="">-- Select Target Event B --</option>
+                                    <template for:each={diffEventOptionsB} for:item="opt">
+                                        <option key={opt.id} value={opt.id} selected={opt.selected}>{opt.label}</option>
+                                    </template>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="toolbar-row slds-m-top_x-small">
+                            <div class="toolbar-group">
+                                <button
+                                    type="button"
+                                    class={diffScopePayloadClass}
+                                    data-scope="payload"
+                                    onclick={handleDiffScopeChange}
+                                >
+                                    Payload
+                                </button>
+                                <button
+                                    type="button"
+                                    class={diffScopeEnvelopeClass}
+                                    data-scope="envelope"
+                                    onclick={handleDiffScopeChange}
+                                >
+                                    Full Envelope
+                                </button>
+                                <button
+                                    type="button"
+                                    class={diffChangedOnlyClass}
+                                    onclick={handleToggleDiffChangedOnly}
+                                >
+                                    Changed Only
+                                </button>
+                            </div>
+                            <div class="toolbar-group">
+                                <button
+                                    type="button"
+                                    class={diffViewTableClass}
+                                    data-mode="table"
+                                    onclick={handleDiffViewModeChange}
+                                >
+                                    Field Table
+                                </button>
+                                <button
+                                    type="button"
+                                    class={diffViewUnifiedClass}
+                                    data-mode="unified"
+                                    onclick={handleDiffViewModeChange}
+                                >
+                                    Unified JSON
+                                </button>
+                                <button type="button" class="icon-btn" onclick={handleCopyDiffOutput}>Copy Diff</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <template lwc:if={hasBothDiffEvents}>
+                        <div class="toolbar-group slds-m-bottom_x-small">
+                            <span class="diff-badge diff-badge-added">+{computedDiffResult.summary.added} Added</span>
+                            <span class="diff-badge diff-badge-removed">
+                                -{computedDiffResult.summary.removed} Removed
+                            </span>
+                            <span class="diff-badge diff-badge-changed">
+                                ~{computedDiffResult.summary.changed} Changed
+                            </span>
+                            <span class="diff-badge diff-badge-unchanged">
+                                {computedDiffResult.summary.unchanged} Unchanged
+                            </span>
+                        </div>
+
+                        <template lwc:if={diffHasNoChanges}>
+                            <div class="success-banner slds-m-bottom_x-small">
+                                No JSON differences detected between Event A and Event B in this scope.
+                            </div>
+                        </template>
+
+                        <template lwc:if={isDiffTableMode}>
+                            <div class="diff-table-wrap">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Field Path</th>
+                                            <th>Status</th>
+                                            <th>Event A (Before)</th>
+                                            <th>Event B (After)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={visibleDiffEntries} for:item="entry">
+                                            <tr key={entry.key} class={entry.rowClass}>
+                                                <td class="api-name-cell">{entry.path}</td>
+                                                <td><span class={entry.badgeClass}>{entry.badgeLabel}</span></td>
+                                                <td class="mono diff-cell">{entry.beforeText}</td>
+                                                <td class="mono diff-cell">{entry.afterText}</td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="unified-diff-box">
+                                <template for:each={visibleUnifiedLines} for:item="line">
+                                    <div key={line.key} class={line.lineClass}>
+                                        <span class="unified-ln">{line.leftLineNum}</span>
+                                        <span class="unified-ln">{line.rightLineNum}</span>
+                                        <span class="unified-prefix">{line.prefix}</span>
+                                        <span class="unified-text">{line.text}</span>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>
+                                Choose <strong>Event A</strong> and <strong>Event B</strong> above — or click
+                                <strong>Set A</strong> / <strong>Set B</strong> / <strong>Diff Prev</strong> on any
+                                stream row.
+                            </p>
+                        </div>
+                    </template>
+                </template>
+
+                <!-- RIGHT TAB 3: PUBLISH EVENT COMPOSER -->
+                <template lwc:if={isRightPublisher}>
+                    <template lwc:if={readOnlyMode}>
+                        <div class="warn-banner slds-m-bottom_small">
+                            Read-Only Safe Mode is active. Unlock Safe Mode in the header to publish Platform Events.
+                        </div>
+                    </template>
+
+                    <div class="publisher-header-grid slds-m-bottom_small">
+                        <template lwc:if={hasPublishableCatalogEvents}>
+                            <div class="control-field">
+                                <label class="field-label">Platform Event</label>
+                                <select class="inline-input publish-event-select" onchange={handlePublishSelectChange}>
+                                    <template for:each={publishableEventOptions} for:item="ev">
+                                        <option key={ev.name} value={ev.name} selected={ev.selected}>
+                                            {ev.optionLabel}
+                                        </option>
+                                    </template>
+                                </select>
+                            </div>
+                        </template>
+                        <div class="control-field">
+                            <label class="field-label">Event API Name</label>
+                            <input
+                                type="text"
+                                class="inline-input mono publish-event-input"
+                                placeholder="e.g. Order_Created__e"
+                                value={publishEventName}
+                                oninput={handlePublishEventNameInput}
+                            />
+                        </div>
+                        <div class="control-actions">
+                            <lightning-button
+                                label="Load Fields"
+                                icon-name="utility:refresh"
+                                onclick={handleReloadPublishDescribe}
+                                disabled={isLoadingPublishDescribe}
+                            ></lightning-button>
+                        </div>
+                    </div>
+
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <button
+                                type="button"
+                                class={publisherFormTabClass}
+                                data-mode="form"
+                                onclick={handleSwitchPublisherMode}
+                            >
+                                Auto Form ({publisherFields.length})
+                            </button>
+                            <button
+                                type="button"
+                                class={publisherJsonTabClass}
+                                data-mode="json"
+                                onclick={handleSwitchPublisherMode}
+                            >
+                                Raw JSON
+                            </button>
+                            <template lwc:if={canQuickSubscribePublishTarget}>
+                                <button type="button" class="icon-btn" onclick={handleQuickSubscribePublishEvent}>
+                                    {quickSubscribeLabel}
+                                </button>
+                            </template>
+                        </div>
+                        <div class="toolbar-group">
+                            <button type="button" class="icon-btn" onclick={handleFillSampleValues}>
+                                Fill Sample Values
+                            </button>
+                            <button type="button" class="icon-btn" onclick={handleResetPublishForm}>Reset</button>
+                        </div>
+                    </div>
+
+                    <template lwc:if={isLoadingPublishDescribe}>
+                        <div class="empty-state oc-loading-panel oc-loading-delayed" role="status" aria-live="polite">
+                            <span class="oc-spinner" aria-hidden="true"></span>
+                            <p>Fetching Platform Event describe metadata...</p>
+                        </div>
+                    </template>
+
+                    <template lwc:if={publishDescribeError}>
+                        <div class="error-banner slds-m-bottom_small">{publishDescribeError}</div>
+                    </template>
+
+                    <template lwc:if={isPublisherFormMode}>
+                        <template lwc:if={hasPublisherFields}>
+                            <div class="publisher-form-list">
+                                <template for:each={decoratedPublisherFields} for:item="fld">
+                                    <div key={fld.name} class="pub-field-row">
+                                        <div class="pub-field-meta">
+                                            <div class="toolbar-group">
+                                                <strong>{fld.label}</strong>
+                                                <template lwc:if={fld.isRequired}>
+                                                    <span class="req-star" title="Required">*</span>
+                                                </template>
+                                                <span class="api-name-cell" style="font-size: 0.74rem">{fld.name}</span>
+                                            </div>
+                                            <span class="type-badge">{fld.typeBadge}</span>
+                                        </div>
+                                        <template lwc:if={fld.helpText}>
+                                            <div class="pub-help-text">{fld.helpText}</div>
+                                        </template>
+
+                                        <template lwc:if={fld.isBoolean}>
+                                            <label class="pub-checkbox-label">
+                                                <input
+                                                    type="checkbox"
+                                                    class="pub-checkbox"
+                                                    data-field={fld.name}
+                                                    checked={fld.boolChecked}
+                                                    onchange={handlePublisherFieldCheckbox}
+                                                />
+                                                <span class="mono">{fld.boolChecked}</span>
+                                            </label>
+                                        </template>
+                                        <template lwc:elseif={fld.isPicklist}>
+                                            <select
+                                                class="inline-input pub-select"
+                                                data-field={fld.name}
+                                                onchange={handlePublisherFieldInput}
+                                            >
+                                                <option value="">-- None --</option>
+                                                <template for:each={fld.picklistSelectOptions} for:item="opt">
+                                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                                        {opt.label} ({opt.value})
+                                                    </option>
+                                                </template>
+                                            </select>
+                                        </template>
+                                        <template lwc:elseif={fld.isDate}>
+                                            <div class="pub-input-with-helper">
+                                                <input
+                                                    type="date"
+                                                    class="inline-input mono pub-input"
+                                                    data-field={fld.name}
+                                                    value={fld.currentValue}
+                                                    oninput={handlePublisherFieldInput}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    class="icon-btn"
+                                                    data-field={fld.name}
+                                                    data-type="date"
+                                                    onclick={handleFillNowField}
+                                                >
+                                                    Today
+                                                </button>
+                                            </div>
+                                        </template>
+                                        <template lwc:elseif={fld.isDateTime}>
+                                            <div class="pub-input-with-helper">
+                                                <input
+                                                    type="datetime-local"
+                                                    step="1"
+                                                    class="inline-input mono pub-input"
+                                                    data-field={fld.name}
+                                                    value={fld.currentValue}
+                                                    oninput={handlePublisherFieldInput}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    class="icon-btn"
+                                                    data-field={fld.name}
+                                                    data-type="datetime"
+                                                    onclick={handleFillNowField}
+                                                >
+                                                    Now
+                                                </button>
+                                            </div>
+                                        </template>
+                                        <template lwc:elseif={fld.isNumber}>
+                                            <input
+                                                type="number"
+                                                step={fld.numberStep}
+                                                class="inline-input mono pub-input"
+                                                data-field={fld.name}
+                                                placeholder={fld.placeholder}
+                                                value={fld.currentValue}
+                                                oninput={handlePublisherFieldInput}
+                                            />
+                                        </template>
+                                        <template lwc:elseif={fld.isTextarea}>
+                                            <textarea
+                                                rows="2"
+                                                class="inline-input pub-textarea"
+                                                data-field={fld.name}
+                                                placeholder={fld.placeholder}
+                                                oninput={handlePublisherFieldInput}
+                                            >
+{fld.currentValue}</textarea>
+                                        </template>
+                                        <template lwc:else>
+                                            <input
+                                                type="text"
+                                                class="inline-input pub-input"
+                                                data-field={fld.name}
+                                                maxlength={fld.maxLengthAttr}
+                                                placeholder={fld.placeholder}
+                                                value={fld.currentValue}
+                                                oninput={handlePublisherFieldInput}
+                                            />
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <div class="slds-m-top_small">
+                                <div class="field-label slds-m-bottom_xx-small">Live JSON Preview</div>
+                                <pre class="json-viewer compact-json">{publisherPreviewJson}</pre>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>
+                                    No createable fields loaded yet. Select a Platform Event above and click
+                                    <strong>Load Fields</strong>, or switch to <strong>Raw JSON</strong>.
+                                </p>
+                            </div>
+                        </template>
+                    </template>
+
+                    <template lwc:if={isPublisherJsonMode}>
+                        <textarea
+                            class="raw-json-editor"
+                            placeholder="Enter Platform Event JSON payload..."
+                            oninput={handleRawJsonInput}
+                        >
+{publishRawJson}</textarea>
+                        <template lwc:if={publishRawJsonError}>
+                            <div class="error-banner slds-m-top_x-small">{publishRawJsonError}</div>
+                        </template>
+                    </template>
+
+                    <template lwc:if={hasPublishValidationErrors}>
+                        <div class="error-banner slds-m-top_small">
+                            <template for:each={publishValidationErrors} for:item="err">
+                                <div key={err}>&bull; {err}</div>
+                            </template>
+                        </div>
+                    </template>
+
+                    <div class="toolbar-row slds-m-top_small">
+                        <div class="toolbar-group">
+                            <lightning-button
+                                label="Publish Event"
+                                variant="brand"
+                                icon-name="utility:send"
+                                onclick={handlePublishEvent}
+                                disabled={isPublishDisabled}
+                            ></lightning-button>
+                            <template lwc:if={publishEventName}>
+                                <span class="mono slds-text-color_weak" style="font-size: 0.74rem">
+                                    POST /sobjects/{publishEventName}
+                                </span>
+                            </template>
+                        </div>
+                    </div>
+
+                    <template lwc:if={publishResult}>
+                        <div class={publishResultClass} style="margin-top: 0.6rem">{publishResult.message}</div>
+                    </template>
+
+                    <template lwc:if={hasPublishHistory}>
+                        <div class="publish-history-box slds-m-top_small">
+                            <div class="field-label slds-m-bottom_xx-small">Recent Published Events</div>
+                            <div class="publish-history-list">
+                                <template for:each={publishHistory} for:item="item">
+                                    <button
+                                        key={item.key}
+                                        type="button"
+                                        class="publish-history-item"
+                                        data-key={item.key}
+                                        onclick={handleLoadPublishHistoryItem}
+                                        title="Click to reload payload into Publisher"
+                                    >
+                                        <span class="mono">
+                                            <strong>{item.eventName}</strong> &bull; {item.id} &bull; {item.timestamp}
+                                        </span>
+                                        <span class="mono slds-text-color_weak">{item.preview}</span>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+                </template>
+            </div>
+        </div>
+    </div>
+</template>

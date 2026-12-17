@@ -1,0 +1,1458 @@
+<template>
+    <div class="visualiser-shell">
+        <!-- Loading State -->
+        <template lwc:if={isLoading}>
+            <div class="panel-card empty-state oc-loading-panel oc-loading-delayed" role="status" aria-live="polite">
+                <span class="oc-spinner oc-spinner-md" aria-hidden="true"></span>
+                <p>Fetching and parsing Apex debug log...</p>
+            </div>
+        </template>
+
+        <!-- Empty State -->
+        <template lwc:elseif={showEmptyState}>
+            <div class="panel-card empty-state">
+                <lightning-icon icon-name="utility:bug" size="large"></lightning-icon>
+                <h3 class="slds-text-heading_small slds-m-top_small">Log Visualiser &amp; Replay Debugger</h3>
+                <p class="slds-m-top_x-small">
+                    Select a Debug Log on the left, or click <strong>Upload .log</strong> / <strong>Paste Log</strong>
+                    above to inspect its execution timeline, call tree, governor limits, and step-by-step replay.
+                </p>
+            </div>
+        </template>
+
+        <!-- Loaded Log Visualiser -->
+        <template lwc:elseif={showVisualiser}>
+            <!-- Summary Header Strip -->
+            <div class="panel-card summary-card">
+                <div class="toolbar-row">
+                    <div class="summary-title-block">
+                        <div class="summary-title-row">
+                            <h2 class="summary-title">{logTitle}</h2>
+                            <template lwc:if={logStatusBadge}>
+                                <span class={logStatusBadgeClass}>{logStatusBadge}</span>
+                            </template>
+                            <template lwc:if={apiVersionBadge}>
+                                <span class="type-badge">{apiVersionBadge}</span>
+                            </template>
+                            <template lwc:if={debugLevelSummary}>
+                                <span class="type-badge formula" title="Captured Debug Levels"
+                                    >{debugLevelSummary}</span
+                                >
+                            </template>
+                        </div>
+                        <p class="summary-subtitle">{logSubtitleParts}</p>
+                    </div>
+
+                    <div class="oc-toolbar-group">
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
+                            onclick={handleDownloadClick}
+                            title="Download .log"
+                            data-action="download-log"
+                        >
+                            <lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Download .log</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Truncation Alert -->
+                <template lwc:if={isTruncatedLog}>
+                    <div class="warn-banner slds-m-top_x-small">
+                        <strong>Truncated Log Detected:</strong> {truncationSummary}. Some frames or limit snapshots may
+                        be incomplete.
+                    </div>
+                </template>
+
+                <!-- KPI Strip -->
+                <div class="kpi-strip slds-m-top_small">
+                    <div class="kpi-pill">
+                        <span class="kpi-label">Duration</span>
+                        <span class="kpi-val">{summaryStats.totalDurationLabel}</span>
+                    </div>
+                    <div class="kpi-pill">
+                        <span class="kpi-label">SOQL Queries</span>
+                        <span class="kpi-val">
+                            {summaryStats.soqlCount}
+                            <span class="kpi-sub">({summaryStats.soqlTotalRows} rows)</span>
+                        </span>
+                    </div>
+                    <template lwc:if={hasDuplicateSoqlCount}>
+                        <div class="kpi-pill kpi-warn">
+                            <span class="kpi-label">Duplicate SOQL</span>
+                            <span class="kpi-val">{summaryStats.soqlDuplicateCount}</span>
+                        </div>
+                    </template>
+                    <div class="kpi-pill">
+                        <span class="kpi-label">DML Ops</span>
+                        <span class="kpi-val">
+                            {summaryStats.dmlCount}
+                            <span class="kpi-sub">({summaryStats.dmlTotalRows} rows)</span>
+                        </span>
+                    </div>
+                    <div class="kpi-pill">
+                        <span class="kpi-label">Callouts</span>
+                        <span class="kpi-val">{summaryStats.calloutCount}</span>
+                    </div>
+                    <div class="kpi-pill">
+                        <span class="kpi-label">USER_DEBUG</span>
+                        <span class="kpi-val">{summaryStats.debugCount}</span>
+                    </div>
+                    <div class={errorKpiCardClass}>
+                        <span class="kpi-label">Errors</span>
+                        <span class="kpi-val">{summaryStats.errorCount}</span>
+                    </div>
+                </div>
+
+                <!-- Category Self-Time Breakdown Bar -->
+                <template lwc:if={categoryLegendItems.length}>
+                    <div class="cat-breakdown-wrap slds-m-top_x-small">
+                        <div class="cat-stacked-bar">
+                            <template for:each={categoryLegendItems} for:item="cat">
+                                <div
+                                    key={cat.category}
+                                    class="cat-stacked-segment"
+                                    style={cat.barStyle}
+                                    title={cat.label}
+                                ></div>
+                            </template>
+                        </div>
+                        <div class="cat-legend-row">
+                            <template for:each={categoryLegendItems} for:item="cat">
+                                <span key={cat.category} class="cat-legend-item">
+                                    <span class={cat.badgeClass}>{cat.label}</span>
+                                    <span class="mono">{cat.durationLabel} ({cat.pctLabel})</span>
+                                </span>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <!-- Sub-View Navigation Bar -->
+            <div class="subview-nav" role="tablist">
+                <button class={viewTimelineClass} data-view="timeline" onclick={handleSwitchView}>
+                    <lightning-icon icon-name="utility:chart" size="x-small"></lightning-icon>
+                    Timeline
+                </button>
+                <button class={viewCallTreeClass} data-view="calltree" onclick={handleSwitchView}>
+                    <lightning-icon icon-name="utility:hierarchy" size="x-small"></lightning-icon>
+                    Call Tree
+                </button>
+                <button class={viewReplayClass} data-view="replay" onclick={handleSwitchView}>
+                    <lightning-icon icon-name="utility:play" size="x-small"></lightning-icon>
+                    Replay Debugger
+                </button>
+                <button class={viewAnalysisClass} data-view="analysis" onclick={handleSwitchView}>
+                    <lightning-icon icon-name="utility:metrics" size="x-small"></lightning-icon>
+                    Analysis &amp; Limits
+                </button>
+                <button class={viewRawClass} data-view="raw" onclick={handleSwitchView}>
+                    <lightning-icon icon-name="utility:code_playground" size="x-small"></lightning-icon>
+                    Raw Log
+                </button>
+            </div>
+
+            <!-- =============================================================== -->
+            <!-- SUB-VIEW 1: INTERACTIVE EXECUTION TIMELINE / FLAMEGRAPH         -->
+            <!-- =============================================================== -->
+            <template lwc:if={isViewTimeline}>
+                <div class="panel-card">
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <template for:each={timelineCategoryChips} for:item="chip">
+                                <button
+                                    key={chip.key}
+                                    class={chip.chipClass}
+                                    data-category={chip.key}
+                                    onclick={handleToggleCategoryFilter}
+                                >
+                                    {chip.label}
+                                </button>
+                            </template>
+                        </div>
+                        <div class="toolbar-group">
+                            <select
+                                class="inline-input compact-select"
+                                aria-label="Minimum span duration"
+                                onchange={handleTimelineMinDurationChange}
+                            >
+                                <template for:each={minDurationOptions} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                            <lightning-input
+                                type="search"
+                                variant="label-hidden"
+                                placeholder="Highlight span..."
+                                value={timelineSearch}
+                                onchange={handleTimelineSearchChange}
+                                class="compact-search"
+                            >
+                            </lightning-input>
+                            <div class="oc-segmented" role="group" aria-label="Timeline Zoom Controls">
+                                <button
+                                    type="button"
+                                    class="oc-seg-item"
+                                    onclick={handleZoomIn}
+                                    title="Zoom In"
+                                    aria-label="Zoom In"
+                                    data-action="zoom-in"
+                                >
+                                    <lightning-icon icon-name="utility:zoomin" size="xx-small"></lightning-icon>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="oc-seg-item"
+                                    onclick={handleZoomOut}
+                                    title="Zoom Out"
+                                    aria-label="Zoom Out"
+                                    data-action="zoom-out"
+                                >
+                                    <lightning-icon icon-name="utility:zoomout" size="xx-small"></lightning-icon>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="oc-seg-item"
+                                    onclick={handleResetZoom}
+                                    title="Reset Zoom"
+                                    aria-label="Reset Zoom"
+                                    data-action="zoom-reset"
+                                >
+                                    Reset
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="timeline-meta-row slds-m-bottom_x-small">
+                        <span class="mono">
+                            Window: <strong>{flamegraphData.windowDurationLabel}</strong> &bull; Visible Spans:
+                            <strong>{flamegraphData.visibleSpanCount}</strong> / {flamegraphData.totalSpanCount}
+                        </span>
+                        <template lwc:if={hasHiddenMicroSpans}>
+                            <span class="type-badge warn">
+                                {flamegraphData.hiddenMicroSpans} micro-span(s) hidden at current zoom — double-click a
+                                span or Zoom In to inspect
+                            </span>
+                        </template>
+                    </div>
+
+                    <!-- Time Axis + Pin Track + Flamegraph Tracks -->
+                    <div class="flamegraph-container">
+                        <div class="flame-axis-row">
+                            <div class="flame-depth-gutter">Time</div>
+                            <div class="flame-axis-track">
+                                <template for:each={flamegraphData.axisTicks} for:item="tick">
+                                    <span key={tick.key} class="flame-axis-tick" style={tick.leftStyle}>
+                                        {tick.label}
+                                    </span>
+                                </template>
+                            </div>
+                        </div>
+
+                        <template lwc:if={hasTimelineMarkers}>
+                            <div class="flame-pin-row">
+                                <div class="flame-depth-gutter">Pins</div>
+                                <div class="flame-pin-track">
+                                    <template for:each={flamegraphData.markerPins} for:item="pin">
+                                        <button
+                                            key={pin.id}
+                                            class={pin.pinClass}
+                                            style={pin.pinStyle}
+                                            title={pin.title}
+                                            data-line={pin.lineNumber}
+                                            data-event-index={pin.eventIndex}
+                                            onclick={handleClickMarkerPin}
+                                        ></button>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+
+                        <template lwc:if={hasFlamegraphTracks}>
+                            <div class="flame-tracks-scroll">
+                                <template for:each={flamegraphData.tracks} for:item="track">
+                                    <div key={track.depth} class="flame-track-row">
+                                        <div class="flame-depth-gutter">{track.depthLabel}</div>
+                                        <div class="flame-track-lane">
+                                            <template for:each={track.spans} for:item="span">
+                                                <button
+                                                    key={span.id}
+                                                    type="button"
+                                                    class={span.barClass}
+                                                    style={span.barStyle}
+                                                    title={span.title}
+                                                    data-id={span.id}
+                                                    onclick={handleSelectSpan}
+                                                    ondblclick={handleDoubleClickSpan}
+                                                >
+                                                    <template lwc:if={span.showLabel}>
+                                                        <span class="flame-span-text">{span.label}</span>
+                                                    </template>
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>No execution spans match the active category, duration, or zoom filter.</p>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Selected Span Inspector Card -->
+                    <template lwc:if={selectedSpanDetail}>
+                        <div class="span-inspector-card slds-m-top_small">
+                            <div class="toolbar-row">
+                                <div class="toolbar-group">
+                                    <span class={selectedSpanDetail.categoryBadgeClass}>
+                                        {selectedSpanDetail.categoryLabel}
+                                    </span>
+                                    <strong class="mono">{selectedSpanDetail.label}</strong>
+                                    <span class="type-badge">Line {selectedSpanDetail.lineNumber}</span>
+                                    <span class="type-badge">Total: {selectedSpanDetail.totalMsLabel}</span>
+                                    <span class="type-badge">Self: {selectedSpanDetail.selfMsLabel}</span>
+                                    <span class="type-badge">{selectedSpanDetail.pctLabel}</span>
+                                    <template lwc:if={selectedSpanDetail.hasRows}>
+                                        <span class="type-badge good">Rows: {selectedSpanDetail.rowCount}</span>
+                                    </template>
+                                </div>
+                                <div class="toolbar-group">
+                                    <lightning-button
+                                        label="Zoom to Span"
+                                        icon-name="utility:zoomin"
+                                        onclick={handleZoomToSelectedSpan}
+                                    >
+                                    </lightning-button>
+                                    <lightning-button
+                                        label="Replay from Here"
+                                        variant="brand"
+                                        icon-name="utility:play"
+                                        onclick={handleReplayFromSelectedSpan}
+                                    >
+                                    </lightning-button>
+                                    <lightning-button
+                                        label="Open in Call Tree"
+                                        icon-name="utility:hierarchy"
+                                        onclick={handleOpenSpanInCallTree}
+                                    >
+                                    </lightning-button>
+                                    <lightning-button
+                                        label="View Raw Line"
+                                        icon-name="utility:code_playground"
+                                        onclick={handleJumpToRawFromSpan}
+                                    >
+                                    </lightning-button>
+                                </div>
+                            </div>
+                            <template lwc:if={selectedSpanDetail.detail}>
+                                <div class="span-detail-box mono slds-m-top_x-small">{selectedSpanDetail.detail}</div>
+                            </template>
+                            <template lwc:if={selectedSpanDetail.hasExplainPlan}>
+                                <div class="span-detail-box mono slds-m-top_x-small">
+                                    <strong>Query Plan:</strong> {selectedSpanDetail.explainPlan}
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </template>
+
+            <!-- =============================================================== -->
+            <!-- SUB-VIEW 2: EXPANDABLE EXECUTION CALL TREE                      -->
+            <!-- =============================================================== -->
+            <template lwc:if={isViewCallTree}>
+                <div class="panel-card">
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <template for:each={callTreeFilterOptions} for:item="opt">
+                                <button
+                                    key={opt.key}
+                                    class={opt.chipClass}
+                                    data-filter={opt.key}
+                                    onclick={handleCallTreeFilterChange}
+                                >
+                                    {opt.label}
+                                </button>
+                            </template>
+                        </div>
+                        <div class="toolbar-group">
+                            <lightning-input
+                                type="search"
+                                variant="label-hidden"
+                                placeholder="Search methods, SOQL, DML..."
+                                value={callTreeSearch}
+                                onchange={handleCallTreeSearchChange}
+                                class="compact-search"
+                            >
+                            </lightning-input>
+                            <lightning-button
+                                label="Expand Slowest Path"
+                                variant="brand"
+                                icon-name="utility:trending"
+                                onclick={handleExpandSlowestPath}
+                            >
+                            </lightning-button>
+                            <lightning-button label="Expand All" onclick={handleExpandAllTree}></lightning-button>
+                            <lightning-button label="Collapse All" onclick={handleCollapseAllTree}></lightning-button>
+                        </div>
+                    </div>
+
+                    <template lwc:if={isCallTreeTruncated}>
+                        <div class="warn-banner slds-m-bottom_x-small">
+                            Showing first 500 of {callTreeTruncatedCount} visible nodes. Use search or filters to narrow
+                            further.
+                        </div>
+                    </template>
+
+                    <template lwc:if={hasCallTreeRows}>
+                        <div class="table-scroll-container">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 44%">Execution Unit / Method</th>
+                                        <th style="width: 11%">Category</th>
+                                        <th style="width: 16%">Total Time</th>
+                                        <th style="width: 11%">Self Time</th>
+                                        <th style="width: 10%">DB / Flags</th>
+                                        <th style="width: 8%">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={callTreeRows} for:item="row">
+                                        <tr
+                                            key={row.id}
+                                            class={row.rowClass}
+                                            data-id={row.id}
+                                            onclick={handleSelectTreeRow}
+                                        >
+                                            <td>
+                                                <div class="tree-cell" style={row.indentStyle}>
+                                                    <template lwc:if={row.hasChildren}>
+                                                        <button
+                                                            type="button"
+                                                            class="tree-toggle-btn"
+                                                            data-id={row.id}
+                                                            onclick={handleToggleTreeNode}
+                                                        >
+                                                            {row.chevron}
+                                                        </button>
+                                                    </template>
+                                                    <template lwc:else>
+                                                        <span class="tree-leaf-dot">{row.chevron}</span>
+                                                    </template>
+                                                    <span class="mono tree-label" title={row.detail}>{row.label}</span>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <span class={row.categoryBadgeClass}>{row.categoryLabel}</span>
+                                            </td>
+                                            <td>
+                                                <div class="tree-bar-wrap">
+                                                    <span class="mono"> {row.totalMsLabel} ({row.totalPctLabel}) </span>
+                                                    <div class="tree-bar-track">
+                                                        <div class="tree-bar-total" style={row.totalBarStyle}></div>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <div class="tree-bar-wrap">
+                                                    <span class="mono">{row.selfMsLabel}</span>
+                                                    <div class="tree-bar-track">
+                                                        <div class="tree-bar-self" style={row.selfBarStyle}></div>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <div class="tree-flags">
+                                                    <template lwc:if={row.isBottleneck}>
+                                                        <span class="type-badge warn">Hotspot</span>
+                                                    </template>
+                                                    <template lwc:if={row.hasError}>
+                                                        <span class="type-badge error">Error</span>
+                                                    </template>
+                                                    <template lwc:if={row.dbSummary}>
+                                                        <span class="slds-text-color_weak" style="font-size: 0.7rem">
+                                                            {row.dbSummary}
+                                                        </span>
+                                                    </template>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <div class="toolbar-group">
+                                                    <button
+                                                        type="button"
+                                                        class="icon-btn"
+                                                        title="Replay from this node"
+                                                        data-event-index={row.eventIndex}
+                                                        data-line={row.lineNumber}
+                                                        onclick={handleReplayFromTreeNode}
+                                                    >
+                                                        Replay
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="icon-btn"
+                                                        title="Jump to Raw Line"
+                                                        data-line={row.lineNumber}
+                                                        onclick={handleJumpToRawFromTreeNode}
+                                                    >
+                                                        L{row.lineNumber}
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>No execution tree nodes match the active filter.</p>
+                        </div>
+                    </template>
+                </div>
+            </template>
+
+            <!-- =============================================================== -->
+            <!-- SUB-VIEW 3: LOG-ONLY REPLAY DEBUGGER                            -->
+            <!-- =============================================================== -->
+            <template lwc:if={isViewReplay}>
+                <div class="panel-card">
+                    <!-- Replay Transport Controls -->
+                    <div class="toolbar-row slds-m-bottom_x-small">
+                        <div class="toolbar-group">
+                            <lightning-button
+                                label="Restart"
+                                title="Jump to first step"
+                                onclick={handleReplayRestart}
+                                disabled={isAtFirstStep}
+                            >
+                            </lightning-button>
+                            <lightning-button
+                                label="Step Back"
+                                icon-name="utility:chevronleft"
+                                onclick={handleStepBack}
+                                disabled={isAtFirstStep}
+                            >
+                            </lightning-button>
+                            <lightning-button
+                                label={replayPlayLabel}
+                                variant={replayPlayVariant}
+                                icon-name={replayPlayIcon}
+                                onclick={handleTogglePlay}
+                                disabled={isAtLastStep}
+                            >
+                            </lightning-button>
+                            <lightning-button
+                                label="Step Forward"
+                                icon-name="utility:chevronright"
+                                icon-position="right"
+                                onclick={handleStepForward}
+                                disabled={isAtLastStep}
+                            >
+                            </lightning-button>
+                            <lightning-button
+                                label="Step Over"
+                                title="Step over nested calls (F10)"
+                                onclick={handleStepOver}
+                                disabled={isAtLastStep}
+                            >
+                            </lightning-button>
+                            <lightning-button
+                                label="Step Out"
+                                title="Step out of current frame (Shift+F11)"
+                                onclick={handleStepOut}
+                                disabled={isAtLastStep}
+                            >
+                            </lightning-button>
+                            <lightning-button
+                                label="End"
+                                title="Jump to last step"
+                                onclick={handleReplayEnd}
+                                disabled={isAtLastStep}
+                            >
+                            </lightning-button>
+
+                            <select
+                                class="inline-input compact-select"
+                                aria-label="Playback speed"
+                                onchange={handleReplaySpeedChange}
+                            >
+                                <template for:each={replaySpeedOptions} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        Speed: {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div class="toolbar-group">
+                            <button
+                                class={chipReplayAllClass}
+                                data-mode="ALL"
+                                onclick={handleReplayModeChange}
+                                title="Step through every statement, variable, SOQL, DML, Flow, and method event"
+                            >
+                                All Steps
+                            </button>
+                            <button
+                                class={chipReplayMilestonesClass}
+                                data-mode="MILESTONES"
+                                onclick={handleReplayModeChange}
+                                title="Step only through major boundaries: methods, SOQL, DML, Flows, Debugs, Errors"
+                            >
+                                Milestones Only
+                            </button>
+                            <lightning-button
+                                label="View Raw Line"
+                                icon-name="utility:code_playground"
+                                onclick={handleJumpToRawFromReplay}
+                            >
+                            </lightning-button>
+                        </div>
+                    </div>
+
+                    <!-- Quick Jump & Breakpoint Rule Bar -->
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <span class="slds-text-color_weak" style="font-size: 0.72rem">Jump Next:</span>
+                            <button class="icon-btn" data-kind="error" onclick={handleJumpNextKind}>Error</button>
+                            <button class="icon-btn" data-kind="soql" onclick={handleJumpNextKind}>SOQL</button>
+                            <button class="icon-btn" data-kind="dml" onclick={handleJumpNextKind}>DML</button>
+                            <button class="icon-btn" data-kind="debug" onclick={handleJumpNextKind}>USER_DEBUG</button>
+                            <button class="icon-btn" data-kind="breakpoint" onclick={handleJumpNextKind}>
+                                Breakpoint
+                            </button>
+                        </div>
+
+                        <div class="toolbar-group">
+                            <span class="slds-text-color_weak" style="font-size: 0.72rem">Auto-Pause:</span>
+                            <button class={chipPauseErrorClass} onclick={handleTogglePauseOnError}>Error</button>
+                            <button class={chipPauseSoqlClass} onclick={handleTogglePauseOnSoql}>SOQL</button>
+                            <button class={chipPauseDmlClass} onclick={handleTogglePauseOnDml}>DML</button>
+                            <input
+                                type="text"
+                                class="inline-input compact-watch-input"
+                                placeholder="Watch var name..."
+                                value={watchVarName}
+                                oninput={handleWatchVarChange}
+                            />
+                            <template lwc:if={activeBreakpointsCount}>
+                                <button class="icon-btn danger" onclick={handleClearBreakpoints}>
+                                    Clear {activeBreakpointsCount} BP
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Scrubber + Mini-Map Strip -->
+                    <template lwc:if={hasReplaySteps}>
+                        <div class="scrubber-panel slds-m-bottom_small">
+                            <div class="scrubber-header">
+                                <span class="mono">
+                                    Step <strong>{replayStepDisplay}</strong> / {replayTotalSteps} &bull; Line
+                                    <strong>{replayCurrentLineNumber}</strong> &bull; Elapsed:
+                                    <strong>{replayState.elapsedLabel}</strong> &bull; Stack Depth:
+                                    <strong>{replayCurrentDepth}</strong>
+                                </span>
+                                <span class="slds-text-color_weak" style="font-size: 0.7rem">
+                                    Shortcuts: Space (Play/Pause) &bull; &larr;/&rarr; (Step) &bull; F10 (Over) &bull;
+                                    Shift+F11 (Out)
+                                </span>
+                            </div>
+                            <div class="scrubber-track-wrap">
+                                <input
+                                    type="range"
+                                    class="replay-scrubber"
+                                    min="0"
+                                    max={replayMaxIndex}
+                                    value={replayStepIndex}
+                                    oninput={handleScrubberInput}
+                                />
+                                <div class="scrubber-marker-strip">
+                                    <template for:each={replayScrubberMarkers} for:item="mk">
+                                        <button
+                                            key={mk.id}
+                                            type="button"
+                                            class={mk.markerClass}
+                                            style={mk.markerStyle}
+                                            title={mk.title}
+                                            data-step={mk.stepIndex}
+                                            onclick={handleClickScrubberMarker}
+                                        ></button>
+                                    </template>
+                                </div>
+                            </div>
+                            <template lwc:if={pauseReasonMessage}>
+                                <div class="pause-banner slds-m-top_xx-small">{pauseReasonMessage}</div>
+                            </template>
+                        </div>
+
+                        <!-- 3-Pane Replay Debugger Workspace -->
+                        <div class="replay-workspace-grid">
+                            <!-- Left Pane: Execution Stream -->
+                            <div class="replay-pane replay-stream-pane">
+                                <div class="replay-pane-header">
+                                    <strong>Execution Stream</strong>
+                                    <span class="slds-text-color_weak" style="font-size: 0.7rem">
+                                        Click gutter dot to toggle breakpoint &bull; Click row to jump
+                                    </span>
+                                </div>
+                                <div class="replay-stream-scroll">
+                                    <template for:each={replayWindowSteps} for:item="step">
+                                        <div
+                                            key={step.stepIndex}
+                                            class={step.rowClass}
+                                            data-step={step.stepIndex}
+                                            onclick={handleJumpToStepRow}
+                                        >
+                                            <button
+                                                type="button"
+                                                class={step.bpDotClass}
+                                                title={step.bpTitle}
+                                                data-step={step.stepIndex}
+                                                onclick={handleToggleBreakpoint}
+                                            ></button>
+                                            <span class="step-pointer">{step.pointerChar}</span>
+                                            <span class="step-line mono">L{step.lineNumber}</span>
+                                            <span class="step-time mono">+{step.offsetLabel}</span>
+                                            <span class="step-body" style={step.indentStyle}>
+                                                <span class={step.categoryBadgeClass}>{step.eventType}</span>
+                                                <span class="step-label mono">{step.label}</span>
+                                            </span>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Right Pane: Call Stack + Variables + Limits/Console -->
+                            <div class="replay-side-column">
+                                <!-- Active Step Detail Banner -->
+                                <template lwc:if={replayCurrentStep}>
+                                    <div class="replay-pane active-step-card">
+                                        <div class="replay-pane-header">
+                                            <span>
+                                                <span class={replayCurrentStep.categoryBadgeClass}>
+                                                    {replayCurrentStep.eventType}
+                                                </span>
+                                                <strong class="mono slds-m-left_x-small">
+                                                    Line {replayCurrentStep.lineNumber}
+                                                </strong>
+                                            </span>
+                                            <span class="mono">{replayCurrentStep.timestampStr}</span>
+                                        </div>
+                                        <div class="active-step-detail mono">{replayCurrentStep.detail}</div>
+                                    </div>
+                                </template>
+
+                                <!-- Call Stack Panel -->
+                                <div class="replay-pane">
+                                    <div class="replay-pane-header">
+                                        <strong>Call Stack ({replayCurrentDepth})</strong>
+                                    </div>
+                                    <div class="replay-subpane-scroll">
+                                        <template lwc:if={hasReplayCallStack}>
+                                            <template for:each={replayCallStack} for:item="frame">
+                                                <div
+                                                    key={frame.frameId}
+                                                    class="stack-frame-row"
+                                                    data-step={frame.startStepIndex}
+                                                    onclick={handleJumpToStackFrame}
+                                                >
+                                                    <div class="stack-frame-main">
+                                                        <span class={frame.categoryBadgeClass}>D{frame.depth}</span>
+                                                        <span class="mono stack-frame-name">{frame.name}</span>
+                                                    </div>
+                                                    <span class="mono stack-frame-meta">
+                                                        L{frame.startLineNumber} &bull; {frame.elapsedLabel}
+                                                    </span>
+                                                </div>
+                                            </template>
+                                        </template>
+                                        <template lwc:else>
+                                            <div class="replay-empty-mini">Call stack is currently empty.</div>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                <!-- Scoped Variables Panel -->
+                                <div class="replay-pane">
+                                    <div class="replay-pane-header">
+                                        <strong>
+                                            Variables
+                                            <template lwc:if={hasReplayChanged}>
+                                                <span class="type-badge good slds-m-left_x-small">
+                                                    {replayChangedCount} changed
+                                                </span>
+                                            </template>
+                                        </strong>
+                                        <div class="toolbar-group">
+                                            <button
+                                                class={chipVarChangedOnlyClass}
+                                                onclick={handleToggleVarChangedOnly}
+                                            >
+                                                Changed Only
+                                            </button>
+                                            <input
+                                                type="search"
+                                                class="inline-input compact-var-search"
+                                                placeholder="Filter vars..."
+                                                value={varSearch}
+                                                oninput={handleVarSearchChange}
+                                            />
+                                        </div>
+                                    </div>
+                                    <template lwc:if={showFinestVariableHint}>
+                                        <div class="replay-hint-box">
+                                            This log has no <code>VARIABLE_ASSIGNMENT</code> events. Capture with
+                                            <code>APEX_CODE=FINEST</code> to inspect live variable values during replay.
+                                        </div>
+                                    </template>
+                                    <div class="replay-subpane-scroll">
+                                        <template lwc:if={hasFilteredReplayVariables}>
+                                            <table class="dev-table compact-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th style="width: 30%">Variable</th>
+                                                        <th style="width: 20%">Type / Scope</th>
+                                                        <th style="width: 50%">Value</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    <template for:each={filteredReplayVariables} for:item="v">
+                                                        <tr key={v.key} class={v.rowClass}>
+                                                            <td class="mono">
+                                                                <strong>{v.name}</strong>
+                                                                <template lwc:if={v.isChangedThisStep}>
+                                                                    <span class="type-badge good slds-m-left_xx-small">
+                                                                        Changed
+                                                                    </span>
+                                                                </template>
+                                                            </td>
+                                                            <td>
+                                                                <div class="mono" style="font-size: 0.7rem">
+                                                                    {v.varType}
+                                                                </div>
+                                                                <div
+                                                                    class="slds-text-color_weak"
+                                                                    style="font-size: 0.66rem"
+                                                                >
+                                                                    {v.scopeLabel}
+                                                                </div>
+                                                            </td>
+                                                            <td class="mono var-val-cell">
+                                                                <div>{v.value}</div>
+                                                                <template lwc:if={v.hasPreviousValue}>
+                                                                    <div class="var-prev-val">
+                                                                        was: {v.previousValue}
+                                                                    </div>
+                                                                </template>
+                                                                <template lwc:if={v.hasRecordIds}>
+                                                                    <div class="toolbar-group slds-m-top_xx-small">
+                                                                        <template for:each={v.recordIds} for:item="rid">
+                                                                            <button
+                                                                                key={rid}
+                                                                                type="button"
+                                                                                class="id-link"
+                                                                                data-id={rid}
+                                                                                onclick={handleInspectRecordId}
+                                                                            >
+                                                                                Inspect {rid}
+                                                                            </button>
+                                                                        </template>
+                                                                    </div>
+                                                                </template>
+                                                            </td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </template>
+                                        <template lwc:else>
+                                            <div class="replay-empty-mini">
+                                                No active variables match the current step/filter.
+                                            </div>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                <!-- Running Limits & Live Debug Console Panel -->
+                                <div class="replay-pane">
+                                    <div class="replay-pane-header">
+                                        <div class="toolbar-group">
+                                            <button
+                                                class={chipReplayLimitsClass}
+                                                data-tab="limits"
+                                                onclick={handleReplayBottomTabChange}
+                                            >
+                                                Running Limits
+                                            </button>
+                                            <button
+                                                class={chipReplayConsoleClass}
+                                                data-tab="console"
+                                                onclick={handleReplayBottomTabChange}
+                                            >
+                                                Debug Console ({replayDebugConsoleCount})
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="replay-subpane-scroll">
+                                        <template lwc:if={isReplayBottomLimits}>
+                                            <div class="running-limits-list">
+                                                <template for:each={replayRunningLimits} for:item="lim">
+                                                    <div key={lim.name} class="running-limit-row">
+                                                        <div class="running-limit-meta">
+                                                            <span>{lim.name}</span>
+                                                            <span class="mono">
+                                                                {lim.used} / {lim.max} ({lim.percent}%)
+                                                            </span>
+                                                        </div>
+                                                        <div class="limit-bar-track">
+                                                            <div class={lim.barClass} style={lim.barStyle}></div>
+                                                        </div>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </template>
+                                        <template lwc:else>
+                                            <template lwc:if={hasReplayDebugConsole}>
+                                                <template for:each={replayDebugConsole} for:item="dbg">
+                                                    <div key={dbg.id} class="console-entry">
+                                                        <div class="console-entry-meta mono">
+                                                            L{dbg.lineNumber} &bull; +{dbg.offsetLabel} &bull;
+                                                            {dbg.debugLevel}
+                                                        </div>
+                                                        <div class="mono console-entry-msg">{dbg.message}</div>
+                                                        <template lwc:if={dbg.hasRecordIds}>
+                                                            <div class="toolbar-group slds-m-top_xx-small">
+                                                                <template for:each={dbg.recordIds} for:item="rid">
+                                                                    <button
+                                                                        key={rid}
+                                                                        type="button"
+                                                                        class="id-link"
+                                                                        data-id={rid}
+                                                                        onclick={handleInspectRecordId}
+                                                                    >
+                                                                        Inspect {rid}
+                                                                    </button>
+                                                                </template>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                </template>
+                                            </template>
+                                            <template lwc:else>
+                                                <div class="replay-empty-mini">
+                                                    No USER_DEBUG statements emitted up to this step.
+                                                </div>
+                                            </template>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>No replayable events found in this log.</p>
+                        </div>
+                    </template>
+                </div>
+            </template>
+
+            <!-- =============================================================== -->
+            <!-- SUB-VIEW 4: GOVERNOR LIMITS & PERFORMANCE ANALYSIS              -->
+            <!-- =============================================================== -->
+            <template lwc:if={isViewAnalysis}>
+                <!-- Governor Limits Gauges Card -->
+                <div class="panel-card">
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <h3 class="slds-text-title_caps">Governor Limits Snapshot</h3>
+                        <template lwc:if={hasLimitNamespaces}>
+                            <div class="toolbar-group">
+                                <span class="slds-text-color_weak" style="font-size: 0.75rem">Namespace:</span>
+                                <select
+                                    class="inline-input compact-select"
+                                    aria-label="Governor limit namespace"
+                                    onchange={handleLimitNamespaceChange}
+                                >
+                                    <template for:each={limitNamespaceOptions} for:item="nsOpt">
+                                        <option key={nsOpt.value} value={nsOpt.value} selected={nsOpt.selected}>
+                                            {nsOpt.label}
+                                        </option>
+                                    </template>
+                                </select>
+                            </div>
+                        </template>
+                    </div>
+
+                    <template lwc:if={hasLimitNamespaces}>
+                        <div class="limits-gauge-grid">
+                            <template for:each={activeNamespaceLimits} for:item="lim">
+                                <div key={lim.name} class="limit-gauge-card">
+                                    <div class="running-limit-meta">
+                                        <strong>{lim.name}</strong>
+                                        <span class={lim.pctClass}>{lim.pctLabel}</span>
+                                    </div>
+                                    <div class="limit-bar-track slds-m-vertical_xx-small">
+                                        <div class={lim.barClass} style={lim.barStyle}></div>
+                                    </div>
+                                    <div class="mono slds-text-color_weak" style="font-size: 0.72rem">
+                                        {lim.used} of {lim.max}
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state" style="padding: 1rem">
+                            <p>
+                                No <code>LIMIT_USAGE_FOR_NS</code> block was found in this log (observed counts are
+                                shown in the summary KPIs above).
+                            </p>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Hotspot Analysis Tables Card -->
+                <div class="panel-card">
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <button class={chipAnalysisSoqlClass} data-sub="soql" onclick={handleAnalysisSubTabChange}>
+                                SOQL ({summaryStats.soqlCount})
+                            </button>
+                            <button class={chipAnalysisDmlClass} data-sub="dml" onclick={handleAnalysisSubTabChange}>
+                                DML ({summaryStats.dmlCount})
+                            </button>
+                            <button
+                                class={chipAnalysisCalloutsClass}
+                                data-sub="callouts"
+                                onclick={handleAnalysisSubTabChange}
+                            >
+                                Callouts ({summaryStats.calloutCount})
+                            </button>
+                            <button
+                                class={chipAnalysisMethodsClass}
+                                data-sub="methods"
+                                onclick={handleAnalysisSubTabChange}
+                            >
+                                Top Methods
+                            </button>
+                            <button
+                                class={chipAnalysisErrorsClass}
+                                data-sub="errors"
+                                onclick={handleAnalysisSubTabChange}
+                            >
+                                Exceptions &amp; Errors ({summaryStats.errorCount})
+                            </button>
+                        </div>
+
+                        <div class="toolbar-group">
+                            <template lwc:if={isAnalysisSoql}>
+                                <button class={chipGroupDuplicateSoqlClass} onclick={handleToggleGroupDuplicateSoql}>
+                                    Group Duplicate Queries
+                                </button>
+                            </template>
+                            <template lwc:if={isAnalysisMethods}>
+                                <select
+                                    class="inline-input compact-select"
+                                    aria-label="Sort top methods"
+                                    onchange={handleMethodSortChange}
+                                >
+                                    <template for:each={methodSortOptions} for:item="opt">
+                                        <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                            {opt.label}
+                                        </option>
+                                    </template>
+                                </select>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- SOQL Table -->
+                    <template lwc:if={isAnalysisSoql}>
+                        <template lwc:if={hasSoqlAnalysisRows}>
+                            <div class="table-scroll-container">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 48%">Query &amp; Plan</th>
+                                            <th style="width: 10%">Execs</th>
+                                            <th style="width: 10%">Rows</th>
+                                            <th style="width: 12%">Total Time</th>
+                                            <th style="width: 20%">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={soqlAnalysisRows} for:item="sq">
+                                            <tr key={sq.id}>
+                                                <td>
+                                                    <div class="mono soql-cell">{sq.query}</div>
+                                                    <template lwc:if={sq.hasExplainPlan}>
+                                                        <div class="explain-note mono">Plan: {sq.explainPlan}</div>
+                                                    </template>
+                                                </td>
+                                                <td>
+                                                    <span class="mono">{sq.count}x</span>
+                                                    <template lwc:if={sq.isDuplicate}>
+                                                        <span class="type-badge warn slds-m-left_xx-small">Dup</span>
+                                                    </template>
+                                                </td>
+                                                <td class="mono">{sq.rowsLabel}</td>
+                                                <td class="mono">{sq.durationLabel}</td>
+                                                <td>
+                                                    <div class="toolbar-group">
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-query={sq.query}
+                                                            onclick={handleOpenSoqlInExport}
+                                                        >
+                                                            Open in SOQL Tab
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-event-index={sq.eventIndex}
+                                                            data-line={sq.lineNumber}
+                                                            onclick={handleReplayFromAnalysisRow}
+                                                        >
+                                                            Replay
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-line={sq.lineNumber}
+                                                            onclick={handleJumpToRawFromAnalysisRow}
+                                                        >
+                                                            L{sq.lineNumber}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>No SOQL executions recorded in this debug log.</p>
+                            </div>
+                        </template>
+                    </template>
+
+                    <!-- DML Table -->
+                    <template lwc:if={isAnalysisDml}>
+                        <template lwc:if={hasDmlAnalysisRows}>
+                            <div class="table-scroll-container">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 18%">Operation</th>
+                                            <th style="width: 26%">SObject</th>
+                                            <th style="width: 12%">Rows</th>
+                                            <th style="width: 14%">Duration</th>
+                                            <th style="width: 14%">Offset</th>
+                                            <th style="width: 16%">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={dmlAnalysisRows} for:item="d">
+                                            <tr key={d.id}>
+                                                <td><span class="type-badge warn">{d.dmlOp}</span></td>
+                                                <td class="api-name-cell">{d.sobjectType}</td>
+                                                <td class="mono">{d.rows}</td>
+                                                <td class="mono">{d.durationLabel}</td>
+                                                <td class="mono">{d.offsetLabel}</td>
+                                                <td>
+                                                    <div class="toolbar-group">
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-event-index={d.eventIndex}
+                                                            data-line={d.lineNumber}
+                                                            onclick={handleReplayFromAnalysisRow}
+                                                        >
+                                                            Replay
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-line={d.lineNumber}
+                                                            onclick={handleJumpToRawFromAnalysisRow}
+                                                        >
+                                                            L{d.lineNumber}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>No DML operations recorded in this debug log.</p>
+                            </div>
+                        </template>
+                    </template>
+
+                    <!-- Callouts Table -->
+                    <template lwc:if={isAnalysisCallouts}>
+                        <template lwc:if={hasCalloutAnalysisRows}>
+                            <div class="table-scroll-container">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 12%">Method</th>
+                                            <th style="width: 44%">Endpoint</th>
+                                            <th style="width: 16%">Status</th>
+                                            <th style="width: 12%">Duration</th>
+                                            <th style="width: 16%">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={calloutAnalysisRows} for:item="c">
+                                            <tr key={c.id}>
+                                                <td><span class="type-badge">{c.httpMethod}</span></td>
+                                                <td class="mono">{c.endpoint}</td>
+                                                <td><span class={c.badgeClass}>{c.statusLabel}</span></td>
+                                                <td class="mono">{c.durationLabel}</td>
+                                                <td>
+                                                    <div class="toolbar-group">
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-event-index={c.eventIndex}
+                                                            data-line={c.lineNumber}
+                                                            onclick={handleReplayFromAnalysisRow}
+                                                        >
+                                                            Replay
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-line={c.lineNumber}
+                                                            onclick={handleJumpToRawFromAnalysisRow}
+                                                        >
+                                                            L{c.lineNumber}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>No HTTP callouts recorded in this debug log.</p>
+                            </div>
+                        </template>
+                    </template>
+
+                    <!-- Top Methods Hotspots Table -->
+                    <template lwc:if={isAnalysisMethods}>
+                        <template lwc:if={hasMethodHotspots}>
+                            <div class="table-scroll-container">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 42%">Method / Code Unit</th>
+                                            <th style="width: 10%">Calls</th>
+                                            <th style="width: 12%">Self Time</th>
+                                            <th style="width: 12%">Total Time</th>
+                                            <th style="width: 10%">Share</th>
+                                            <th style="width: 14%">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={methodHotspotRows} for:item="m">
+                                            <tr key={m.key}>
+                                                <td>
+                                                    <span class={m.categoryBadgeClass}>{m.categoryLabel}</span>
+                                                    <span class="mono slds-m-left_x-small">{m.name}</span>
+                                                </td>
+                                                <td class="mono">{m.count}</td>
+                                                <td class="mono"><strong>{m.selfLabel}</strong></td>
+                                                <td class="mono">{m.totalLabel}</td>
+                                                <td class="mono">{m.pctLabel}</td>
+                                                <td>
+                                                    <div class="toolbar-group">
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-event-index={m.firstEventIndex}
+                                                            data-line={m.firstLineNumber}
+                                                            onclick={handleReplayFromAnalysisRow}
+                                                        >
+                                                            Replay
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-line={m.firstLineNumber}
+                                                            onclick={handleJumpToRawFromAnalysisRow}
+                                                        >
+                                                            L{m.firstLineNumber}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>No method or code-unit timing frames recorded.</p>
+                            </div>
+                        </template>
+                    </template>
+
+                    <!-- Exceptions & Errors Table -->
+                    <template lwc:if={isAnalysisErrors}>
+                        <template lwc:if={hasErrorAnalysisRows}>
+                            <div class="table-scroll-container">
+                                <table class="dev-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 18%">Event</th>
+                                            <th style="width: 20%">Type</th>
+                                            <th style="width: 38%">Message</th>
+                                            <th style="width: 10%">Offset</th>
+                                            <th style="width: 14%">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={errorAnalysisRows} for:item="e">
+                                            <tr key={e.id} class="row-error">
+                                                <td><span class="type-badge error">{e.eventType}</span></td>
+                                                <td class="mono">{e.exceptionType}</td>
+                                                <td class="mono">{e.message}</td>
+                                                <td class="mono">{e.offsetLabel}</td>
+                                                <td>
+                                                    <div class="toolbar-group">
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-event-index={e.eventIndex}
+                                                            data-line={e.lineNumber}
+                                                            onclick={handleReplayFromAnalysisRow}
+                                                        >
+                                                            Replay
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn"
+                                                            data-line={e.lineNumber}
+                                                            onclick={handleJumpToRawFromAnalysisRow}
+                                                        >
+                                                            L{e.lineNumber}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-state">
+                                <p>No exceptions, fatal errors, or validation failures recorded.</p>
+                            </div>
+                        </template>
+                    </template>
+                </div>
+            </template>
+
+            <!-- =============================================================== -->
+            <!-- SUB-VIEW 5: ENHANCED RAW LOG                                    -->
+            <!-- =============================================================== -->
+            <template lwc:if={isViewRaw}>
+                <div class="panel-card">
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <template for:each={rawFilterChips} for:item="chip">
+                                <button
+                                    key={chip.key}
+                                    class={chip.chipClass}
+                                    data-mode={chip.key}
+                                    onclick={handleRawFilterModeChange}
+                                >
+                                    {chip.label}
+                                </button>
+                            </template>
+                        </div>
+                        <div class="toolbar-group">
+                            <lightning-input
+                                type="search"
+                                variant="label-hidden"
+                                placeholder="Search in log lines..."
+                                value={rawSearch}
+                                onchange={handleRawSearchChange}
+                                class="compact-search"
+                            >
+                            </lightning-input>
+                        </div>
+                    </div>
+
+                    <template lwc:if={isFocusedRawBannerVisible}>
+                        <div class="toolbar-row pause-banner slds-m-bottom_x-small">
+                            <span>
+                                Focused around <strong>Line {highlightedLineNumber}</strong> (showing nearby context).
+                            </span>
+                            <lightning-button label="Show Full Log" onclick={handleShowFullRawFromWindow}>
+                            </lightning-button>
+                        </div>
+                    </template>
+
+                    <template lwc:if={isRawLinesCapped}>
+                        <div class="toolbar-row warn-banner slds-m-bottom_x-small">
+                            <span>
+                                Showing first 2,000 of {totalRawMatchedCount} matching lines for smooth rendering.
+                            </span>
+                            <lightning-button label="Show All Lines" onclick={handleShowAllRawLines}></lightning-button>
+                        </div>
+                    </template>
+
+                    <div class="log-terminal">
+                        <template lwc:if={hasDisplayedRawLines}>
+                            <template for:each={displayedRawLines} for:item="ln">
+                                <div key={ln.lineNumber} class={ln.rowClass}>
+                                    <button
+                                        type="button"
+                                        class="raw-line-num"
+                                        title="Replay from this line"
+                                        data-line={ln.lineNumber}
+                                        onclick={handleReplayFromRawLine}
+                                    >
+                                        {ln.lineNumber}
+                                    </button>
+                                    <span class="raw-line-text">{ln.text}</span>
+                                </div>
+                            </template>
+                        </template>
+                        <template lwc:else>
+                            <div class="raw-empty">(No matching lines for active filter)</div>
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </template>
+    </div>
+</template>

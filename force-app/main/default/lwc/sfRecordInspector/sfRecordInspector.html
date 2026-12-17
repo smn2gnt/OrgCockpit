@@ -1,0 +1,860 @@
+<template>
+    <div class="devtools-body">
+        <div class="panel-card">
+            <div class="oc-toolbar">
+                <div class="oc-toolbar-group" style="flex: 1 1 300px">
+                    <lightning-input
+                        type="text"
+                        label="Record ID (15 or 18 chars)"
+                        variant="label-hidden"
+                        placeholder="Enter Record ID (e.g. 001..., 006..., a0B...)"
+                        value={inspectRecordIdInput}
+                        onchange={handleRecordIdInputChange}
+                        class="oc-input-flex"
+                    >
+                    </lightning-input>
+                    <lightning-button
+                        label="Inspect"
+                        variant="brand"
+                        icon-name="utility:preview"
+                        onclick={handleInspectRecordClick}
+                        disabled={isInspectingRecord}
+                        title="Inspect All Fields"
+                    >
+                    </lightning-button>
+                    <template lwc:if={inspectedRecordId}>
+                        <button
+                            type="button"
+                            class="oc-btn oc-btn-icon"
+                            onclick={handleInspectRecordClick}
+                            title="Refresh Record Fields"
+                            aria-label="Refresh Record Fields"
+                            data-action="refresh-record"
+                        >
+                            <lightning-icon icon-name="utility:refresh" size="xx-small"></lightning-icon>
+                        </button>
+                    </template>
+                    <template lwc:if={hasRecordActionsMenu}>
+                        <c-sf-action-menu
+                            label="Actions"
+                            icon-name="utility:threedots"
+                            adaptive-label
+                            data-action="record-actions-menu"
+                            items={recordActionsMenuItems}
+                            onselect={handleRecordActionsMenuSelect}
+                        ></c-sf-action-menu>
+                    </template>
+                </div>
+
+                <div class="oc-toolbar-group">
+                    <button
+                        type="button"
+                        class={recordFinderToggleClass}
+                        onclick={handleToggleRecordFinder}
+                        title="Find record by Object and Name"
+                        aria-expanded={showRecordFinderDrawer}
+                        data-action="toggle-record-finder"
+                    >
+                        <lightning-icon icon-name="utility:search" size="xx-small"></lightning-icon>
+                        <span>Find</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Collapsible Quick Record Finder by Object + Name -->
+            <template lwc:if={showRecordFinderDrawer}>
+                <div class="oc-collapsible-drawer">
+                    <div class="oc-toolbar-group">
+                        <lightning-input
+                            type="text"
+                            variant="label-hidden"
+                            placeholder="Object API Name (e.g. Account)"
+                            value={recordFinderObject}
+                            onchange={handleRecordFinderObjectChange}
+                            class="oc-input-flex-sm"
+                        >
+                        </lightning-input>
+                        <lightning-input
+                            type="search"
+                            variant="label-hidden"
+                            placeholder="Find record by Name..."
+                            value={recordFinderTerm}
+                            onchange={handleRecordFinderTermChange}
+                            class="oc-input-flex"
+                        >
+                        </lightning-input>
+                        <lightning-button label="Find" icon-name="utility:search" onclick={handleFindRecords}>
+                        </lightning-button>
+                    </div>
+                </div>
+            </template>
+
+            <template lwc:if={hasRecordFinderResults}>
+                <div class="slds-m-top_small field-chip-cloud">
+                    <template for:each={recordFinderResults} for:item="rec">
+                        <button key={rec.Id} class="field-chip" data-id={rec.Id} onclick={handleSelectFoundRecord}>
+                            <strong>{rec.displayLabel}</strong> ({rec.Id})
+                        </button>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        <template lwc:if={showSafeModeEditWarning}>
+            <div class="warn-banner">
+                Read-Only Safe Mode is active. Inline editing and record saves are locked until you unlock Safe Mode in
+                the header.
+            </div>
+        </template>
+
+        <!-- Diff Open Console Tabs Workbench -->
+        <template lwc:if={isDiffPanelOpen}>
+            <div class="panel-card diff-panel-card">
+                <div class="toolbar-row slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <span class="type-badge">CONSOLE TABS DIFF</span>
+                        <strong>Side-by-Side Record Comparison</strong>
+                        <span class="slds-text-color_weak" style="font-size: 0.76rem">
+                            ({consoleRecordTabs.length} open record tab(s))
+                        </span>
+                    </div>
+                    <div class="toolbar-group">
+                        <lightning-button
+                            label="Refresh Tabs"
+                            icon-name="utility:refresh"
+                            onclick={handleRefreshConsoleTabs}
+                        ></lightning-button>
+                        <lightning-button
+                            label="Swap A ↔ B"
+                            icon-name="utility:switch"
+                            data-action="swap-diff"
+                            onclick={handleSwapDiffRecords}
+                        ></lightning-button>
+                        <lightning-button
+                            label="Compare Records"
+                            variant="brand"
+                            icon-name="utility:check"
+                            data-action="run-diff"
+                            onclick={handleRunDiffClick}
+                            disabled={isRunDiffDisabled}
+                        ></lightning-button>
+                        <lightning-button
+                            label="Close Diff"
+                            icon-name="utility:close"
+                            data-action="close-diff"
+                            onclick={handleCloseDiffPanel}
+                        ></lightning-button>
+                    </div>
+                </div>
+
+                <div class="diff-selectors-grid slds-m-bottom_small">
+                    <div class="diff-side-box">
+                        <div class="toolbar-row slds-m-bottom_xx-small">
+                            <span class="diff-side-label">Record A (Left)</span>
+                            <div class="toolbar-group">
+                                <button type="button" class="icon-btn" data-side="left" onclick={handleInspectDiffSide}>
+                                    Inspect A
+                                </button>
+                                <template lwc:if={isConsoleNavigation}>
+                                    <button
+                                        type="button"
+                                        class="icon-btn"
+                                        data-side="left"
+                                        onclick={handleOpenDiffSideSubtab}
+                                    >
+                                        Subtab A
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                        <template lwc:if={hasConsoleRecordTabs}>
+                            <select
+                                class="inline-input slds-m-bottom_xx-small diff-tab-select-left"
+                                data-side="left"
+                                onchange={handleDiffSelectChange}
+                            >
+                                <option value="">-- Select Open Console Tab --</option>
+                                <template for:each={diffTabOptionsLeft} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </template>
+                        <input
+                            type="text"
+                            class="inline-input diff-id-input-left"
+                            placeholder="Record A ID (15 or 18 chars)"
+                            data-side="left"
+                            value={diffLeftRecordId}
+                            oninput={handleDiffIdInputChange}
+                        />
+                    </div>
+
+                    <div class="diff-side-box">
+                        <div class="toolbar-row slds-m-bottom_xx-small">
+                            <span class="diff-side-label">Record B (Right)</span>
+                            <div class="toolbar-group">
+                                <button
+                                    type="button"
+                                    class="icon-btn"
+                                    data-side="right"
+                                    onclick={handleInspectDiffSide}
+                                >
+                                    Inspect B
+                                </button>
+                                <template lwc:if={isConsoleNavigation}>
+                                    <button
+                                        type="button"
+                                        class="icon-btn"
+                                        data-side="right"
+                                        onclick={handleOpenDiffSideSubtab}
+                                    >
+                                        Subtab B
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                        <template lwc:if={hasConsoleRecordTabs}>
+                            <select
+                                class="inline-input slds-m-bottom_xx-small diff-tab-select-right"
+                                data-side="right"
+                                onchange={handleDiffSelectChange}
+                            >
+                                <option value="">-- Select Open Console Tab --</option>
+                                <template for:each={diffTabOptionsRight} for:item="opt">
+                                    <option key={opt.value} value={opt.value} selected={opt.selected}>
+                                        {opt.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </template>
+                        <input
+                            type="text"
+                            class="inline-input diff-id-input-right"
+                            placeholder="Record B ID (15 or 18 chars)"
+                            data-side="right"
+                            value={diffRightRecordId}
+                            oninput={handleDiffIdInputChange}
+                        />
+                    </div>
+                </div>
+
+                <template lwc:if={diffError}>
+                    <div class="error-banner slds-m-bottom_small">{diffError}</div>
+                </template>
+
+                <template lwc:if={isLoadingDiff}>
+                    <div class="empty-state oc-loading-panel oc-loading-delayed" role="status" aria-live="polite">
+                        <span class="oc-spinner" aria-hidden="true"></span>
+                        <p>Loading fields &amp; computing side-by-side diff...</p>
+                    </div>
+                </template>
+
+                <template lwc:if={hasDiffResults}>
+                    <div class="toolbar-row slds-m-bottom_small">
+                        <div class="toolbar-group">
+                            <span class="type-badge diff-badge-changed"> {diffSummary.changedCount} changed </span>
+                            <span class="type-badge">{diffSummary.sameCount} same</span>
+                            <span class="slds-text-color_weak" style="font-size: 0.75rem">
+                                ({filteredDiffRows.length} of {diffSummary.totalFields} fields shown)
+                            </span>
+                        </div>
+                        <div class="toolbar-group">
+                            <input
+                                type="search"
+                                class="inline-input"
+                                style="width: 220px"
+                                placeholder="Filter diff fields..."
+                                value={diffSearchTerm}
+                                oninput={handleDiffSearchChange}
+                            />
+                            <button
+                                type="button"
+                                class={diffChangesOnlyChipClass}
+                                data-action="diff-changes-only"
+                                onclick={handleToggleDiffChangesOnly}
+                            >
+                                Changed Only
+                            </button>
+                            <button type="button" class={diffCustomOnlyChipClass} onclick={handleToggleDiffCustomOnly}>
+                                Custom Only (__c)
+                            </button>
+                            <button
+                                type="button"
+                                class={diffHideBothNullChipClass}
+                                onclick={handleToggleDiffHideBothNull}
+                            >
+                                Hide Both Null
+                            </button>
+                            <c-sf-action-menu
+                                label="Export"
+                                icon-name="utility:download"
+                                adaptive-label
+                                data-action="diff-export-menu"
+                                items={diffExportMenuItems}
+                                onselect={handleDiffExportMenuSelect}
+                            ></c-sf-action-menu>
+                        </div>
+                    </div>
+
+                    <div class="table-scroll-container" style="max-height: 44vh">
+                        <table class="dev-table diff-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 18%">Field</th>
+                                    <th style="width: 10%">Status</th>
+                                    <th style="width: 36%">A: {diffLeftHeaderLabel}</th>
+                                    <th style="width: 36%">B: {diffRightHeaderLabel}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredDiffRows} for:item="drow">
+                                    <tr key={drow.apiName} class={drow.rowClass}>
+                                        <td>
+                                            <div><strong>{drow.label}</strong></div>
+                                            <div class="api-name-cell" style="font-size: 0.7rem">
+                                                {drow.apiName} &bull; {drow.typeLabel}
+                                            </div>
+                                        </td>
+                                        <td><span class={drow.badgeClass}>{drow.statusLabel}</span></td>
+                                        <td><span class="mono" title={drow.titleA}>{drow.displayValueA}</span></td>
+                                        <td><span class="mono" title={drow.titleB}>{drow.displayValueB}</span></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <template lwc:if={recordInspectError}>
+            <div class="error-banner">{recordInspectError}</div>
+        </template>
+
+        <template lwc:if={isInspectingRecord}>
+            <div class="panel-card empty-state oc-loading-panel oc-loading-delayed" role="status" aria-live="polite">
+                <span class="oc-spinner oc-spinner-md" aria-hidden="true"></span>
+                <p>Loading all fields &amp; metadata via LWC Wire + REST Describe...</p>
+            </div>
+        </template>
+
+        <template lwc:if={hasInspectedRecord}>
+            <div class="panel-card">
+                <div class="oc-toolbar slds-m-bottom_x-small">
+                    <div class="oc-toolbar-group">
+                        <span class="type-badge">{inspectedObjectName}</span>
+                        <strong>{inspectedObjectLabel}</strong>
+                        <span class="mono">ID: {inspectedRecordId}</span>
+                        <span class="slds-text-color_weak">
+                            ({filteredRecordFields.length} of {allRecordFields.length} fields shown)
+                        </span>
+                    </div>
+                    <div class="oc-toolbar-group">
+                        <button
+                            type="button"
+                            class={cloneButtonClass}
+                            data-action="clone-record"
+                            onclick={handleStartCloneMode}
+                            disabled={isCloneButtonDisabled}
+                            title={cloneButtonTitle}
+                        >
+                            <lightning-icon icon-name="utility:copy" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Clone</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
+                            data-action="toggle-formula-playground"
+                            onclick={handleToggleFormulaPlayground}
+                            title={formulaPlaygroundBtnLabel}
+                        >
+                            <lightning-icon icon-name="utility:formula" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Formula</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn oc-adaptive-btn"
+                            data-action="jump-to-soql"
+                            onclick={handleJumpToSoqlForInspected}
+                            title="Query This Record in Data Export (SOQL)"
+                        >
+                            <lightning-icon icon-name="utility:database" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">SOQL</span>
+                        </button>
+                        <c-sf-action-menu
+                            label="Export"
+                            icon-name="utility:download"
+                            adaptive-label
+                            data-action="record-export-menu"
+                            items={recordExportMenuItems}
+                            onselect={handleRecordExportMenuSelect}
+                        ></c-sf-action-menu>
+                    </div>
+                </div>
+
+                <div class="oc-toolbar">
+                    <div class="oc-toolbar-group" style="flex: 1 1 100%">
+                        <lightning-input
+                            type="search"
+                            variant="label-hidden"
+                            placeholder="Filter by Field Label, API Name, Value, or Data Type..."
+                            value={recordFieldSearch}
+                            onchange={handleRecordFieldSearchChange}
+                            class="oc-input-flex-lg"
+                        >
+                        </lightning-input>
+                        <button type="button" class={chipHideNullsClass} onclick={handleToggleHideNulls}>
+                            Non-Null
+                        </button>
+                        <button type="button" class={chipCustomOnlyClass} onclick={handleToggleCustomOnly}>
+                            Custom (__c)
+                        </button>
+                        <button type="button" class={chipFormulaOnlyClass} onclick={handleToggleFormulaOnly}>
+                            Formulas
+                        </button>
+                        <template lwc:if={isCloneMode}>
+                            <button
+                                type="button"
+                                class={chipCloneCreateableOnlyClass}
+                                data-action="toggle-clone-createable"
+                                onclick={handleToggleCloneCreateableOnly}
+                            >
+                                Createable Only
+                            </button>
+                        </template>
+                        <template lwc:else>
+                            <button type="button" class={chipEditableOnlyClass} onclick={handleToggleEditableOnly}>
+                                Editable
+                            </button>
+                            <button
+                                type="button"
+                                class={chipInlineEditModeClass}
+                                onclick={handleToggleInlineEditMode}
+                                disabled={readOnlyMode}
+                                title="Toggle inline field editing"
+                            >
+                                <lightning-icon icon-name="utility:edit" size="xx-small"></lightning-icon>
+                                <span>{inlineEditModeLabel}</span>
+                            </button>
+                        </template>
+                        <div class="oc-segmented field-view-toggle" role="group" aria-label="Field Layout View">
+                            <button
+                                type="button"
+                                class={viewTableBtnClass}
+                                data-view="table"
+                                data-action="view-mode-table"
+                                onclick={handleFieldViewModeChange}
+                                title="Table View"
+                                aria-label="Table View"
+                            >
+                                <lightning-icon icon-name="utility:table" size="xx-small"></lightning-icon>
+                            </button>
+                            <button
+                                type="button"
+                                class={viewGridBtnClass}
+                                data-view="grid"
+                                data-action="view-mode-grid"
+                                onclick={handleFieldViewModeChange}
+                                title="Grid View"
+                                aria-label="Grid View"
+                            >
+                                <lightning-icon icon-name="utility:apps" size="xx-small"></lightning-icon>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <template lwc:if={isCloneMode}>
+                <div class="clone-mode-banner" data-section="clone-mode-banner">
+                    <div class="clone-mode-banner-info">
+                        <span class="type-badge clone-badge">CLONE MODE</span>
+                        <span>
+                            Cloning <strong>{inspectedObjectLabel}</strong> (
+                            <span class="mono">{inspectedRecordId}</span>) — edit createable fields below before
+                            inserting.
+                        </span>
+                        <template lwc:if={hasCloneClearedUniqueFields}>
+                            <span class="clone-unique-note">
+                                Cleared unique field(s): <span class="mono">{cloneClearedUniqueSummary}</span>
+                            </span>
+                        </template>
+                    </div>
+                    <button
+                        type="button"
+                        class="oc-btn"
+                        data-action="cancel-clone-banner"
+                        onclick={handleCancelCloneMode}
+                    >
+                        Cancel Clone
+                    </button>
+                </div>
+            </template>
+
+            <template lwc:if={isFormulaPlaygroundOpen}>
+                <c-sf-formula-playground
+                    object-api-name={inspectedObjectName}
+                    object-label={inspectedObjectLabel}
+                    record-id={inspectedRecordId}
+                    fields-metadata={describeFieldsForPlayground}
+                    draft-field-overrides={coercedDirtyFieldValues}
+                    initial-formula={activePlaygroundFormula}
+                    show-close-button="true"
+                    display-local-time={displayLocalTime}
+                    evaluate-formula-fn={evaluateFormulaFn}
+                    oninspectrecord={handleInspectFromPlayground}
+                    onclose={handleCloseFormulaPlayground}
+                ></c-sf-formula-playground>
+            </template>
+
+            <template lwc:if={simulationDrawerOpen}>
+                <c-sf-simulation-drawer
+                    mode="single"
+                    title={simulationDrawerTitle}
+                    simulation-result={simulationResult}
+                    log-analysis={simulationLogAnalysis}
+                    captured-log={simulationCapturedLog}
+                    log-capture-warning={simulationLogWarning}
+                    is-loading={isSimulatingRecord}
+                    is-loading-related={isLoadingRelatedSim}
+                    pending-related-targets={simulationPendingRelatedTargets}
+                    error-message={simulationError}
+                    show-proceed-button="true"
+                    proceed-label={simulationProceedLabel}
+                    proceed-disabled={simulationProceedDisabled}
+                    onproceed={handleSimulationProceed}
+                    oninspectrelated={handleInspectRelatedFromSim}
+                    onopenlog={handleOpenCapturedLog}
+                    onclose={handleCloseSimulation}
+                ></c-sf-simulation-drawer>
+            </template>
+
+            <div class="panel-card" style="padding: 0">
+                <template lwc:if={isTableView}>
+                    <div class="table-scroll-container">
+                        <table class="dev-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 22%">Field Label</th>
+                                    <th style="width: 22%">API Name</th>
+                                    <th style="width: 12%">Data Type</th>
+                                    <th style="width: 34%">Current Value / Inline Edit</th>
+                                    <th style="width: 10%">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredRecordFields} for:item="fld">
+                                    <tr key={fld.apiName} class={fld.rowClass}>
+                                        <td title={fld.helpText}>
+                                            <strong>{fld.label}</strong>
+                                            <template lwc:if={fld.showRequiredBadge}>
+                                                <span class="type-badge required slds-m-left_xx-small">REQ</span>
+                                            </template>
+                                            <template lwc:if={fld.showUniqueBadge}>
+                                                <span class="type-badge unique slds-m-left_xx-small">UNIQUE</span>
+                                            </template>
+                                            <template lwc:if={fld.helpText}>
+                                                <div class="slds-text-color_weak" style="font-size: 0.7rem">
+                                                    {fld.helpText}
+                                                </div>
+                                            </template>
+                                        </td>
+                                        <td class="api-name-cell">{fld.apiName}</td>
+                                        <td><span class={fld.badgeClass}>{fld.typeLabel}</span></td>
+                                        <td>
+                                            <template lwc:if={fld.showInlineInput}>
+                                                <template lwc:if={fld.isBoolean}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={fld.draftBoolValue}
+                                                        data-field={fld.apiName}
+                                                        onchange={handleFieldDraftCheckboxChange}
+                                                    />
+                                                </template>
+                                                <template lwc:elseif={fld.hasPicklist}>
+                                                    <select
+                                                        class="inline-input"
+                                                        data-field={fld.apiName}
+                                                        onchange={handleFieldDraftInputChange}
+                                                    >
+                                                        <option value="">-- None --</option>
+                                                        <template for:each={fld.picklistOptions} for:item="opt">
+                                                            <option
+                                                                key={opt.value}
+                                                                value={opt.value}
+                                                                selected={opt.selected}
+                                                            >
+                                                                {opt.label} ({opt.value})
+                                                            </option>
+                                                        </template>
+                                                    </select>
+                                                </template>
+                                                <template lwc:else>
+                                                    <input
+                                                        type="text"
+                                                        class="inline-input"
+                                                        value={fld.draftValue}
+                                                        data-field={fld.apiName}
+                                                        oninput={handleFieldDraftInputChange}
+                                                    />
+                                                </template>
+                                            </template>
+                                            <template lwc:else>
+                                                <template lwc:if={fld.isReferenceValue}>
+                                                    <button
+                                                        class="id-link"
+                                                        data-id={fld.rawValue}
+                                                        onclick={handleInspectRelatedId}
+                                                        title="Click to inspect this related record"
+                                                    >
+                                                        {fld.formattedValue}
+                                                    </button>
+                                                    <template lwc:if={isConsoleNavigation}>
+                                                        <button
+                                                            type="button"
+                                                            class="subtab-btn"
+                                                            data-id={fld.rawValue}
+                                                            data-label={fld.relationshipDisplay}
+                                                            onclick={handleOpenRelatedSubtab}
+                                                            title="Open related record as Console Subtab"
+                                                        >
+                                                            Subtab
+                                                        </button>
+                                                    </template>
+                                                    <template lwc:if={fld.relationshipDisplay}>
+                                                        <span class="slds-m-left_x-small slds-text-color_weak">
+                                                            ({fld.relationshipDisplay})
+                                                        </span>
+                                                    </template>
+                                                </template>
+                                                <template lwc:else>
+                                                    <span class="mono" title={fld.valueTitle}>{fld.displayValue}</span>
+                                                </template>
+                                                <template lwc:if={fld.formula}>
+                                                    <div
+                                                        class="slds-text-color_weak mono"
+                                                        style="font-size: 0.68rem; margin-top: 2px"
+                                                    >
+                                                        fx: {fld.formula}
+                                                    </div>
+                                                </template>
+                                            </template>
+                                        </td>
+                                        <td>
+                                            <div class="toolbar-group">
+                                                <button
+                                                    class="icon-btn"
+                                                    data-copy={fld.apiName}
+                                                    onclick={handleCopyText}
+                                                    title="Copy Field API Name"
+                                                >
+                                                    API
+                                                </button>
+                                                <button
+                                                    class="icon-btn"
+                                                    data-copy={fld.formattedValue}
+                                                    onclick={handleCopyText}
+                                                    title="Copy Field Value"
+                                                >
+                                                    Val
+                                                </button>
+                                                <template lwc:if={fld.formula}>
+                                                    <button
+                                                        type="button"
+                                                        class="icon-btn formula-test-btn"
+                                                        data-formula={fld.formula}
+                                                        onclick={handleTestFormulaField}
+                                                        title="Test &amp; edit this formula live in Formula Playground"
+                                                    >
+                                                        fx
+                                                    </button>
+                                                </template>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+
+                <template lwc:else>
+                    <div class="field-grid-container">
+                        <div class="field-grid">
+                            <template for:each={filteredRecordFields} for:item="fld">
+                                <div key={fld.apiName} class={fld.gridCardClass} title={fld.gridCardTooltip}>
+                                    <div class="field-grid-label-wrap">
+                                        <span class="field-grid-label">{fld.label}</span>
+                                        <template lwc:if={fld.showRequiredBadge}>
+                                            <span class="type-badge required">REQ</span>
+                                        </template>
+                                        <template lwc:if={fld.showUniqueBadge}>
+                                            <span class="type-badge unique">UNIQUE</span>
+                                        </template>
+                                    </div>
+
+                                    <div class="field-grid-value">
+                                        <template lwc:if={fld.showInlineInput}>
+                                            <template lwc:if={fld.isBoolean}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={fld.draftBoolValue}
+                                                    data-field={fld.apiName}
+                                                    onchange={handleFieldDraftCheckboxChange}
+                                                />
+                                            </template>
+                                            <template lwc:elseif={fld.hasPicklist}>
+                                                <select
+                                                    class="inline-input"
+                                                    data-field={fld.apiName}
+                                                    onchange={handleFieldDraftInputChange}
+                                                >
+                                                    <option value="">-- None --</option>
+                                                    <template for:each={fld.picklistOptions} for:item="opt">
+                                                        <option
+                                                            key={opt.value}
+                                                            value={opt.value}
+                                                            selected={opt.selected}
+                                                        >
+                                                            {opt.label} ({opt.value})
+                                                        </option>
+                                                    </template>
+                                                </select>
+                                            </template>
+                                            <template lwc:else>
+                                                <input
+                                                    type="text"
+                                                    class="inline-input"
+                                                    value={fld.draftValue}
+                                                    data-field={fld.apiName}
+                                                    oninput={handleFieldDraftInputChange}
+                                                />
+                                            </template>
+                                        </template>
+                                        <template lwc:else>
+                                            <template lwc:if={fld.isReferenceValue}>
+                                                <button
+                                                    type="button"
+                                                    class="id-link"
+                                                    data-id={fld.rawValue}
+                                                    onclick={handleInspectRelatedId}
+                                                    title="Click to inspect this related record"
+                                                >
+                                                    {fld.formattedValue}
+                                                </button>
+                                                <template lwc:if={fld.relationshipDisplay}>
+                                                    <span class="slds-m-left_xx-small slds-text-color_weak">
+                                                        ({fld.relationshipDisplay})
+                                                    </span>
+                                                </template>
+                                            </template>
+                                            <template lwc:else>
+                                                <span class="field-grid-val-text" title={fld.valueTitle}
+                                                    >{fld.displayValue}</span
+                                                >
+                                            </template>
+                                        </template>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
+                <template lwc:if={showStickyEditBar}>
+                    <div class="sticky-save-bar">
+                        <div>
+                            <strong>{dirtyFieldCount} field(s) modified</strong> — Ready to save via REST PATCH / UI
+                            API.
+                        </div>
+                        <div class="toolbar-group">
+                            <label class="sim-log-toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={captureSimulationLog}
+                                    onchange={handleToggleCaptureSimLog}
+                                />
+                                <span>Capture Debug Log</span>
+                            </label>
+                            <lightning-button
+                                label="Simulate (Dry Run)"
+                                icon-name="utility:preview"
+                                data-action="simulate-record-edits"
+                                onclick={handleSimulateInlineEdits}
+                                disabled={isSimulateRecordDisabled}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Discard Changes"
+                                onclick={handleDiscardInlineEdits}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Save Changes"
+                                variant="brand"
+                                icon-name="utility:save"
+                                onclick={handleSaveInlineEdits}
+                                disabled={isSaveRecordDisabled}
+                            >
+                            </lightning-button>
+                        </div>
+                    </div>
+                </template>
+
+                <template lwc:if={isCloneMode}>
+                    <div class="sticky-clone-bar" data-section="sticky-clone-bar">
+                        <div>
+                            <strong>Clone {inspectedObjectName}</strong> — {clonePayloadFieldCount} createable field(s)
+                            populated &bull; Ready to insert via REST POST.
+                        </div>
+                        <div class="toolbar-group">
+                            <label class="sim-log-toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={captureSimulationLog}
+                                    onchange={handleToggleCaptureSimLog}
+                                />
+                                <span>Capture Debug Log</span>
+                            </label>
+                            <lightning-button
+                                label="Simulate Clone (Dry Run)"
+                                icon-name="utility:preview"
+                                data-action="simulate-record-clone"
+                                onclick={handleSimulateClone}
+                                disabled={isSimulateCloneDisabled}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Cancel Clone"
+                                data-action="cancel-record-clone"
+                                onclick={handleCancelCloneMode}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Create Clone"
+                                variant="brand"
+                                icon-name="utility:copy"
+                                data-action="create-record-clone"
+                                onclick={handleCreateClone}
+                                disabled={isCreateCloneDisabled}
+                            ></lightning-button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <template lwc:else>
+            <template lwc:if={showRecordEmptyState}>
+                <div class="panel-card empty-state">
+                    <lightning-icon icon-name="utility:record_lookup" size="large"></lightning-icon>
+                    <h3 class="slds-text-heading_small slds-m-top_small">
+                        Inspect All Fields on Any Salesforce Record
+                    </h3>
+                    <p class="slds-m-top_xx-small">
+                        Paste any 15 or 18-character Record ID above, or search by Object + Name to view and inline-edit
+                        every field.
+                    </p>
+                </div>
+            </template>
+        </template>
+    </div>
+</template>

@@ -1,0 +1,733 @@
+<template>
+    <div class="devtools-body">
+        <div class="panel-card">
+            <!-- 1. Multi-Query Tabs Bar -->
+            <div class="query-tabs-bar">
+                <template for:each={computedQueryTabs} for:item="qtab">
+                    <div key={qtab.id} class={qtab.tabClass} data-tabid={qtab.id} onclick={handleSwitchQueryTab}>
+                        <span>{qtab.displayTitle}</span>
+                        <template lwc:if={canCloseQueryTab}>
+                            <button
+                                class="query-tab-close"
+                                data-tabid={qtab.id}
+                                onclick={handleCloseQueryTab}
+                                title="Close Query Tab"
+                            >
+                                &times;
+                            </button>
+                        </template>
+                    </div>
+                </template>
+                <button class="query-tab-add" onclick={handleAddQueryTab} title="New Query Tab">+ New Tab</button>
+            </div>
+
+            <!-- 2. Saved Queries & History Toolbar -->
+            <div class="oc-toolbar slds-m-bottom_x-small">
+                <div class="oc-toolbar-group">
+                    <span class="type-badge">{detectedQueryObjectLabel}</span>
+                    <c-sf-action-menu
+                        label="Macros"
+                        icon-name="utility:magicwand"
+                        adaptive-label
+                        data-action="soql-macro-menu"
+                        items={soqlMacroMenuItems}
+                        onselect={handleSoqlMacroMenuSelect}
+                    ></c-sf-action-menu>
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
+                        onclick={handleFormatSoql}
+                        title="Format SOQL / SOSL (Ctrl+Shift+F)"
+                        data-action="format-soql"
+                    >
+                        <lightning-icon icon-name="utility:richtextindent" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Format</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="oc-btn oc-btn-icon"
+                        onclick={handleCopyQueryText}
+                        title="Copy Query to Clipboard"
+                        aria-label="Copy Query to Clipboard"
+                        data-action="copy-soql"
+                    >
+                        <lightning-icon icon-name="utility:copy" size="xx-small"></lightning-icon>
+                    </button>
+                    <button
+                        type="button"
+                        class="oc-btn oc-btn-icon"
+                        onclick={handleClearQueryEditor}
+                        title="Clear Query Editor"
+                        aria-label="Clear Query Editor"
+                        data-action="clear-soql"
+                    >
+                        <lightning-icon icon-name="utility:clear" size="xx-small"></lightning-icon>
+                    </button>
+                </div>
+
+                <div class="oc-toolbar-group soql-library-group">
+                    <c-sf-action-menu
+                        label={savedQueriesMenuLabel}
+                        icon-name="utility:favorite"
+                        adaptive-label
+                        data-action="saved-queries-menu"
+                        items={savedQueriesMenuItems}
+                        onselect={handleSavedQueriesMenuSelect}
+                    ></c-sf-action-menu>
+                    <div class="soql-save-group">
+                        <input
+                            type="text"
+                            class="soql-save-input"
+                            placeholder="Save as..."
+                            value={saveQueryLabelInput}
+                            oninput={handleSaveQueryLabelChange}
+                            onkeydown={handleSaveQueryInputKeyDown}
+                            aria-label="Save query name"
+                        />
+                        <button
+                            type="button"
+                            class="soql-save-btn"
+                            data-action="save-query"
+                            onclick={handleSaveNamedQuery}
+                            title="Save current query to Saved Queries"
+                        >
+                            <lightning-icon icon-name="utility:bookmark" size="xx-small"></lightning-icon>
+                            <span class="oc-adaptive-label">Save</span>
+                        </button>
+                    </div>
+                    <c-sf-action-menu
+                        label={queryHistoryMenuLabel}
+                        icon-name="utility:clock"
+                        adaptive-label
+                        data-action="query-history-menu"
+                        items={queryHistoryMenuItems}
+                        onselect={handleQueryHistoryMenuSelect}
+                    ></c-sf-action-menu>
+                </div>
+            </div>
+
+            <!-- 3. SOQL / SOSL Code Editor with Inline Ghost Overlay -->
+            <div class="soql-editor-shell">
+                <div class="soql-editor-mirror" aria-hidden="true" data-role="caret-mirror">
+                    <span class="soql-mirror-before">{mirrorBeforeText}</span
+                    ><span class="soql-caret-marker" data-role="caret-marker">&#8203;</span
+                    ><template lwc:if={showBackdropGhost}
+                        ><span class="soql-ghost-inline-anchor mode-inline" data-role="inline-ghost"
+                            ><span class="soql-ghost-inline-row"
+                                ><span class="soql-ghost-text">{inlineGhostPreview.text}</span
+                                ><template lwc:if={inlineGhostPreview.label}
+                                    ><span class="soql-ghost-label">{inlineGhostPreview.label}</span></template
+                                ><kbd class="soql-ghost-tab">Tab</kbd
+                                ><template lwc:if={inlineGhostPreview.countText}
+                                    ><span class="soql-ghost-count">{inlineGhostPreview.countText}</span></template
+                                ></span
+                            ></span
+                        ></template
+                    >
+                </div>
+                <textarea
+                    class="soql-editor"
+                    placeholder="SELECT Id, Name, StageName FROM Opportunity WHERE StageName = 'Closed Won' ORDER BY CreatedDate DESC LIMIT 200  (Ctrl+Enter to Run)"
+                    oninput={handleSoqlEditorInput}
+                    onclick={handleSoqlEditorCursorMove}
+                    onselect={handleSoqlEditorCursorMove}
+                    onscroll={handleSoqlEditorScroll}
+                    onblur={handleSoqlEditorBlur}
+                    onkeyup={handleSoqlEditorKeyUp}
+                    onkeydown={handleSoqlEditorKeyDown}
+                ></textarea>
+                <template lwc:if={showFloatingGhost}>
+                    <div class="soql-inline-ghost mode-floating" data-role="inline-ghost" aria-hidden="true">
+                        <span class="soql-ghost-text">{inlineGhostPreview.text}</span>
+                        <template lwc:if={inlineGhostPreview.label}>
+                            <span class="soql-ghost-label">{inlineGhostPreview.label}</span>
+                        </template>
+                        <kbd class="soql-ghost-tab">Tab</kbd>
+                        <template lwc:if={inlineGhostPreview.countText}>
+                            <span class="soql-ghost-count">{inlineGhostPreview.countText}</span>
+                        </template>
+                    </div>
+                </template>
+            </div>
+
+            <!-- 4. Context-Aware Autocomplete Bar -->
+            <div class="autocomplete-bar">
+                <div class="autocomplete-header">
+                    <span class="soql-editor-meta">
+                        <span class="type-badge">{activeQueryModeLabel}</span>
+                        <span>
+                            <strong>{autocompleteContextTitle}</strong>
+                            <template lwc:if={autocompleteToken}>
+                                &nbsp;matching <code>"{autocompleteToken}"</code>
+                            </template>
+                        </span>
+                        <span class="mono soql-line-col">{editorLineColLabel}</span>
+                        <template lwc:if={delimiterWarning}>
+                            <span class="type-badge warn soql-delim-warn" data-section="delimiter-warning">
+                                {delimiterWarning}
+                            </span>
+                        </template>
+                    </span>
+                    <span class="soql-shortcut-hints"
+                        ><code>Tab</code> accept &bull; <code>Alt+&larr;/&rarr;</code> cycle &bull;
+                        <code>Esc</code> hide &bull; <code>Ctrl+Space</code> suggest &bull;
+                        <code>Ctrl+Shift+F</code> format &bull; <code>Ctrl+Enter</code> run</span
+                    >
+                </div>
+                <div class="suggestion-pills">
+                    <template lwc:if={hasAutocompleteSuggestions}>
+                        <template for:each={computedAutocompleteSuggestions} for:item="sug">
+                            <button
+                                key={sug.key}
+                                class={sug.pillClass}
+                                data-key={sug.key}
+                                data-token={sug.insertValue}
+                                onmousedown={handleSuggestionMouseDown}
+                                onclick={handleInsertAutocompleteSuggestion}
+                                title={sug.tooltip}
+                            >
+                                <span>{sug.displayText}</span>
+                                <template lwc:if={sug.secondaryLabel}>
+                                    <span class="suggestion-label">{sug.secondaryLabel}</span>
+                                </template>
+                                <span class="suggestion-meta">{sug.badge}</span>
+                            </button>
+                        </template>
+                    </template>
+                    <template lwc:else>
+                        <span class="slds-text-color_weak" style="font-size: 0.74rem">
+                            Place cursor in <code>SELECT</code>, <code>FROM</code>, or <code>WHERE Field = </code> (e.g.
+                            picklist, boolean, date, RecordType) for live suggestions...
+                        </span>
+                    </template>
+                </div>
+            </div>
+
+            <!-- 5. Execution Bar & Export Actions -->
+            <div class="oc-toolbar slds-m-top_small">
+                <div class="oc-toolbar-group">
+                    <lightning-button
+                        label="Run"
+                        variant="brand"
+                        icon-name="utility:play"
+                        onclick={handleExecuteQuery}
+                        disabled={isRunningQuery}
+                        title="Run Export (Ctrl+Enter)"
+                    >
+                    </lightning-button>
+                    <button
+                        type="button"
+                        class="oc-btn oc-adaptive-btn"
+                        onclick={handleRunQueryPlan}
+                        disabled={isRunningQuery}
+                        title="Analyze SOQL selectivity, index usage, and table scan cost via REST ?explain="
+                        data-action="query-plan"
+                    >
+                        <lightning-icon icon-name="utility:metrics" size="xx-small"></lightning-icon>
+                        <span class="oc-adaptive-label">Plan</span>
+                    </button>
+                    <span class="oc-toolbar-divider" aria-hidden="true"></span>
+                    <button
+                        type="button"
+                        class={chipQueryAllClass}
+                        onclick={handleToggleQueryAll}
+                        title="Include Deleted and Archived records (/queryAll)"
+                    >
+                        Query All
+                    </button>
+                    <button
+                        type="button"
+                        class={chipToolingQueryClass}
+                        onclick={handleToggleToolingQuery}
+                        title="Execute against Tooling API (/tooling/query)"
+                    >
+                        Tooling
+                    </button>
+                    <button
+                        type="button"
+                        class={chipSoslModeClass}
+                        onclick={handleToggleSoslMode}
+                        title="Execute as SOSL Search (/search/?q=FIND...)"
+                    >
+                        SOSL
+                    </button>
+                    <button
+                        type="button"
+                        class={chipAutoFetchAllClass}
+                        onclick={handleToggleAutoFetchAll}
+                        title="Automatically fetch all pagination batches up to the max row cap"
+                    >
+                        Auto-Fetch
+                    </button>
+                </div>
+
+                <div class="oc-toolbar-group">
+                    <template lwc:if={canStopBatchFetch}>
+                        <lightning-button label="Stop" variant="destructive" onclick={handleStopBatchFetch}>
+                        </lightning-button>
+                    </template>
+                    <template lwc:if={hasNextRecordsUrl}>
+                        <button
+                            type="button"
+                            class="oc-btn"
+                            onclick={handleLoadNextBatch}
+                            disabled={isRunningQuery}
+                            title="Load Next Batch"
+                        >
+                            <lightning-icon icon-name="utility:forward" size="xx-small"></lightning-icon>
+                            <span>Next Batch</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="oc-btn"
+                            onclick={handleFetchAllRemainingBatches}
+                            disabled={isRunningQuery}
+                            title="Fetch All Remaining Batches"
+                        >
+                            <lightning-icon icon-name="utility:skip_forward" size="xx-small"></lightning-icon>
+                            <span>Fetch All</span>
+                        </button>
+                    </template>
+                    <template lwc:if={hasQueryResults}>
+                        <button
+                            type="button"
+                            class={chipGridEditModeClass}
+                            onclick={handleToggleGridInlineEdit}
+                            disabled={readOnlyMode}
+                            title="Toggle inline editing in results grid"
+                        >
+                            <lightning-icon icon-name="utility:edit" size="xx-small"></lightning-icon>
+                            <span>{gridInlineEditLabel}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class={chipColumnFiltersClass}
+                            onclick={handleToggleColumnFilters}
+                            title="Toggle Column Filters"
+                        >
+                            Filters
+                        </button>
+                        <template lwc:if={canOpenFormulaPlayground}>
+                            <button
+                                type="button"
+                                class="oc-btn oc-adaptive-btn"
+                                data-action="toggle-soql-formula-playground"
+                                onclick={handleToggleFormulaPlayground}
+                                title={formulaPlaygroundBtnLabel}
+                            >
+                                <lightning-icon icon-name="utility:formula" size="xx-small"></lightning-icon>
+                                <span class="oc-adaptive-label">Formula</span>
+                            </button>
+                        </template>
+                        <c-sf-action-menu
+                            label="Export"
+                            icon-name="utility:download"
+                            adaptive-label
+                            data-action="soql-export-menu"
+                            items={soqlExportMenuItems}
+                            onselect={handleSoqlExportMenuSelect}
+                        ></c-sf-action-menu>
+                    </template>
+                </div>
+            </div>
+        </div>
+
+        <template lwc:if={showSafeModeGridWarning}>
+            <div class="warn-banner">
+                Read-Only Safe Mode is active. Grid inline editing and row deletion are locked until you unlock Safe
+                Mode in the header.
+            </div>
+        </template>
+
+        <template lwc:if={queryError}>
+            <div class="error-banner">{queryError}</div>
+        </template>
+
+        <!-- Query Plan Optimizer Results Table -->
+        <template lwc:if={hasQueryPlans}>
+            <div class="panel-card">
+                <div class="toolbar-row slds-m-bottom_x-small">
+                    <strong>Query Plan Optimizer Analysis (Selectivity &amp; Index Cost)</strong>
+                    <button class="icon-btn" onclick={handleCloseQueryPlans}>Close Plan</button>
+                </div>
+                <div class="table-scroll-container" style="max-height: 240px">
+                    <table class="dev-table">
+                        <thead>
+                            <tr>
+                                <th>Leading Operation Type</th>
+                                <th>SObject Type</th>
+                                <th>Cardinality (Est. Rows)</th>
+                                <th>SObject Cardinality (Total)</th>
+                                <th>Relative Cost</th>
+                                <th>Fields / Index Used</th>
+                                <th>Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={queryPlans} for:item="plan">
+                                <tr key={plan.key}>
+                                    <td><span class={plan.opBadgeClass}>{plan.leadingOperationType}</span></td>
+                                    <td class="mono">{plan.sobjectType}</td>
+                                    <td class="mono">{plan.cardinality}</td>
+                                    <td class="mono">{plan.sobjectCardinality}</td>
+                                    <td><span class={plan.costBadgeClass}>{plan.relativeCostFormatted}</span></td>
+                                    <td class="mono">{plan.fieldsFormatted}</td>
+                                    <td>{plan.notesFormatted}</td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </template>
+
+        <!-- Child Subquery Inspector Drawer -->
+        <template lwc:if={hasActiveSubqueryModal}>
+            <div class="panel-card plan-panel-card">
+                <div class="toolbar-row slds-m-bottom_x-small">
+                    <div>
+                        <strong>Child Subquery Records: {activeSubqueryTitle}</strong>
+                        <span class="slds-m-left_small type-badge">{activeSubqueryRows.length} child record(s)</span>
+                    </div>
+                    <div class="toolbar-group">
+                        <button class="icon-btn" onclick={handleCopySubqueryExcel}>Copy Subquery (Excel)</button>
+                        <button class="icon-btn" onclick={handleCloseSubqueryModal}>Close Subquery</button>
+                    </div>
+                </div>
+                <div class="table-scroll-container" style="max-height: 240px">
+                    <table class="dev-table">
+                        <thead>
+                            <tr>
+                                <template for:each={activeSubqueryCols} for:item="scol">
+                                    <th key={scol}>{scol}</th>
+                                </template>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={activeSubqueryRows} for:item="srow">
+                                <tr key={srow._key}>
+                                    <template for:each={srow._cells} for:item="scell">
+                                        <td key={scell.col}>
+                                            <template lwc:if={scell.isRecordId}>
+                                                <button
+                                                    class="id-link"
+                                                    data-id={scell.value}
+                                                    onclick={handleInspectRelatedId}
+                                                >
+                                                    {scell.value}
+                                                </button>
+                                                <template lwc:if={isConsoleNavigation}>
+                                                    <button
+                                                        type="button"
+                                                        class="subtab-link-btn"
+                                                        data-id={scell.value}
+                                                        onclick={handleOpenRecordSubtab}
+                                                        title="Open record as Console Subtab"
+                                                    >
+                                                        &#8599;
+                                                    </button>
+                                                </template>
+                                            </template>
+                                            <template lwc:else>
+                                                <span class="mono" title={scell.valueTitle}>{scell.displayValue}</span>
+                                            </template>
+                                        </td>
+                                    </template>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </template>
+
+        <template lwc:if={showQueryLoadingBanner}>
+            <div class="panel-card oc-loading-inline oc-loading-fade" role="status" aria-live="polite">
+                <span class="oc-spinner" aria-hidden="true"></span>
+                <span>Executing SOQL/SOSL ({queryRows.length} records loaded so far)...</span>
+            </div>
+        </template>
+
+        <template lwc:if={isFormulaPlaygroundOpen}>
+            <c-sf-formula-playground
+                object-api-name={detectedFromObject}
+                fields-metadata={soqlObjectFieldsMeta}
+                soql-record-ids={soqlBatchRecordIds}
+                display-local-time={displayLocalTime}
+                show-close-button="true"
+                evaluate-formula-fn={evaluateFormulaFn}
+                oninspectrecord={handleInspectRelatedId}
+                onclose={handleCloseFormulaPlayground}
+            ></c-sf-formula-playground>
+        </template>
+
+        <template lwc:if={gridSimulationDrawerOpen}>
+            <c-sf-simulation-drawer
+                mode="batch"
+                title="Grid Edits Dry-Run Simulation"
+                simulation-result={gridSimulationResult}
+                log-analysis={gridSimulationLogAnalysis}
+                captured-log={gridSimulationCapturedLog}
+                log-capture-warning={gridSimulationLogWarning}
+                is-loading={isSimulatingGrid}
+                is-loading-related={isSimulatingGridRelated}
+                pending-related-targets={gridSimulationPendingRelatedTargets}
+                error-message={gridSimulationError}
+                show-proceed-button="true"
+                proceed-label="Save Grid Changes"
+                proceed-disabled={isSaveGridDisabled}
+                onproceed={handleSaveGridEdits}
+                oninspectrecord={handleInspectRelatedId}
+                oninspectrelated={handleInspectRelatedFromGridSim}
+                onopenlog={handleOpenCapturedLog}
+                onclose={handleCloseGridSimulation}
+            ></c-sf-simulation-drawer>
+        </template>
+
+        <!-- Query Results Data Grid -->
+        <template lwc:if={hasQueryResults}>
+            <div class="panel-card" style="padding: 0.75rem">
+                <div class="toolbar-row slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <strong>
+                            Showing {filteredQueryRows.length} of {queryRows.length} loaded ({queryTotalSize} total in
+                            org)
+                        </strong>
+                        <span class="type-badge">{queryDurationMs} ms</span>
+                        <template lwc:if={querySortColumn}>
+                            <span class="type-badge"> Sorted by: {querySortColumn} ({querySortDirectionLabel}) </span>
+                        </template>
+                        <template lwc:if={isGridRowCapped}>
+                            <span
+                                class="type-badge warn"
+                                title="All loaded rows are included when exporting CSV/JSON/Excel"
+                            >
+                                Grid preview capped at 500 rows (exports include all)
+                            </span>
+                        </template>
+                    </div>
+                    <div class="toolbar-group">
+                        <template lwc:if={hasActiveGridFilters}>
+                            <button
+                                class="icon-btn"
+                                onclick={handleClearGridFilters}
+                                title="Clear search, column filters, and sorting"
+                            >
+                                Clear Filters/Sort
+                            </button>
+                        </template>
+                        <lightning-input
+                            type="search"
+                            variant="label-hidden"
+                            placeholder="Global search across all result columns..."
+                            value={queryRowFilter}
+                            onchange={handleQueryRowFilterChange}
+                            style="width: 300px"
+                        >
+                        </lightning-input>
+                    </div>
+                </div>
+
+                <div class="table-scroll-container">
+                    <table class="dev-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 48px">#</th>
+                                <template for:each={computedQueryHeaders} for:item="hdr">
+                                    <th key={hdr.col}>
+                                        <div
+                                            class="sortable-th"
+                                            data-col={hdr.col}
+                                            onclick={handleSortQueryColumn}
+                                            title={hdr.headerTitle}
+                                        >
+                                            {hdr.col} {hdr.sortIndicator}
+                                        </div>
+                                        <template lwc:if={showColumnFilters}>
+                                            <input
+                                                type="text"
+                                                class="col-filter-input"
+                                                placeholder="Filter..."
+                                                data-col={hdr.col}
+                                                value={hdr.filterValue}
+                                                oninput={handleColumnFilterInput}
+                                            />
+                                        </template>
+                                    </th>
+                                </template>
+                                <th style="width: 68px">Row</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={filteredQueryRows} for:item="row">
+                                <tr key={row._rowKey} class={row._rowClass}>
+                                    <td class="slds-text-color_weak">{row._rowNum}</td>
+                                    <template for:each={row._cells} for:item="cell">
+                                        <td key={cell.col}>
+                                            <template lwc:if={cell.isEditableCell}>
+                                                <template lwc:if={cell.isBoolean}>
+                                                    <input
+                                                        type="checkbox"
+                                                        class="grid-bool-checkbox"
+                                                        checked={cell.draftBoolValue}
+                                                        data-recordid={row._recordId}
+                                                        data-sobject={row._sobjectType}
+                                                        data-col={cell.col}
+                                                        onchange={handleGridCellCheckboxChange}
+                                                    />
+                                                </template>
+                                                <template lwc:elseif={cell.isPicklist}>
+                                                    <select
+                                                        class="inline-input"
+                                                        data-recordid={row._recordId}
+                                                        data-sobject={row._sobjectType}
+                                                        data-col={cell.col}
+                                                        onchange={handleGridCellEditInput}
+                                                    >
+                                                        <template lwc:if={cell.isNillable}>
+                                                            <option value="">-- None --</option>
+                                                        </template>
+                                                        <template for:each={cell.picklistOptions} for:item="opt">
+                                                            <option
+                                                                key={opt.value}
+                                                                value={opt.value}
+                                                                selected={opt.selected}
+                                                            >
+                                                                {opt.label}
+                                                            </option>
+                                                        </template>
+                                                    </select>
+                                                </template>
+                                                <template lwc:elseif={cell.isDate}>
+                                                    <input
+                                                        type="date"
+                                                        class="inline-input"
+                                                        value={cell.draftValue}
+                                                        data-recordid={row._recordId}
+                                                        data-sobject={row._sobjectType}
+                                                        data-col={cell.col}
+                                                        oninput={handleGridCellEditInput}
+                                                    />
+                                                </template>
+                                                <template lwc:elseif={cell.isNumber}>
+                                                    <input
+                                                        type="number"
+                                                        step="any"
+                                                        class="inline-input"
+                                                        value={cell.draftValue}
+                                                        data-recordid={row._recordId}
+                                                        data-sobject={row._sobjectType}
+                                                        data-col={cell.col}
+                                                        oninput={handleGridCellEditInput}
+                                                    />
+                                                </template>
+                                                <template lwc:else>
+                                                    <input
+                                                        type="text"
+                                                        class="inline-input"
+                                                        value={cell.draftValue}
+                                                        title={cell.inputTitle}
+                                                        data-recordid={row._recordId}
+                                                        data-sobject={row._sobjectType}
+                                                        data-col={cell.col}
+                                                        oninput={handleGridCellEditInput}
+                                                    />
+                                                </template>
+                                            </template>
+                                            <template lwc:elseif={cell.isSubquery}>
+                                                <button
+                                                    class="subquery-badge-btn"
+                                                    data-rowindex={row._rawIndex}
+                                                    data-col={cell.col}
+                                                    onclick={handleOpenSubqueryModal}
+                                                >
+                                                    {cell.value}
+                                                </button>
+                                            </template>
+                                            <template lwc:elseif={cell.isRecordId}>
+                                                <button
+                                                    class="id-link"
+                                                    data-id={cell.value}
+                                                    onclick={handleInspectRelatedId}
+                                                    title="Click to inspect all fields on this record"
+                                                >
+                                                    {cell.value}
+                                                </button>
+                                                <template lwc:if={isConsoleNavigation}>
+                                                    <button
+                                                        type="button"
+                                                        class="subtab-link-btn"
+                                                        data-id={cell.value}
+                                                        onclick={handleOpenRecordSubtab}
+                                                        title="Open record as Console Subtab"
+                                                    >
+                                                        &#8599;
+                                                    </button>
+                                                </template>
+                                            </template>
+                                            <template lwc:else>
+                                                <span class="mono" title={cell.valueTitle}>{cell.displayValue}</span>
+                                            </template>
+                                        </td>
+                                    </template>
+                                    <td>
+                                        <template lwc:if={row._recordId}>
+                                            <button
+                                                class="icon-btn danger"
+                                                data-id={row._recordId}
+                                                data-sobject={row._sobjectType}
+                                                onclick={handleDeleteQueryRowRecord}
+                                                disabled={readOnlyMode}
+                                                title={deleteBtnTitle}
+                                            >
+                                                Del
+                                            </button>
+                                        </template>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+
+                <template lwc:if={hasDirtyGridEdits}>
+                    <div class="sticky-save-bar">
+                        <div>
+                            <strong>{dirtyGridRecordCount} record(s) modified in grid</strong> — Ready to save via REST
+                            PATCH.
+                        </div>
+                        <div class="toolbar-group">
+                            <label class="sim-log-toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={captureSimulationLog}
+                                    onchange={handleToggleCaptureSimLog}
+                                />
+                                <span>Capture Log</span>
+                            </label>
+                            <lightning-button
+                                label="Simulate Grid Edits (Dry Run)"
+                                icon-name="utility:preview"
+                                data-action="simulate-grid-edits"
+                                onclick={handleSimulateGridEdits}
+                                disabled={isSimulateGridDisabled}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Discard Grid Edits"
+                                onclick={handleDiscardGridEdits}
+                            ></lightning-button>
+                            <lightning-button
+                                label="Save Grid Changes"
+                                variant="brand"
+                                icon-name="utility:save"
+                                onclick={handleSaveGridEdits}
+                                disabled={isSaveGridDisabled}
+                            >
+                            </lightning-button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </template>
+    </div>
+</template>

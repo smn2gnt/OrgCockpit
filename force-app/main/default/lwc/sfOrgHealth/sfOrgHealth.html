@@ -1,0 +1,787 @@
+<template>
+    <div class="devtools-body">
+        <!-- 1. Top Org Health Bar, Sub-Navigation & KPI Strip -->
+        <div class="panel-card">
+            <div class="oc-toolbar slds-m-bottom_small">
+                <div class="oc-segmented" role="tablist" aria-label="Org Health Sections">
+                    <button
+                        type="button"
+                        class={sectionLimitsTabClass}
+                        data-section="limits"
+                        onclick={handleSwitchSection}
+                    >
+                        <lightning-icon icon-name="utility:gauge" size="xx-small"></lightning-icon>
+                        <span>{limitsTabLabel}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class={sectionAsyncTabClass}
+                        data-section="async"
+                        onclick={handleSwitchSection}
+                    >
+                        <lightning-icon icon-name="utility:apex" size="xx-small"></lightning-icon>
+                        <span>{asyncTabLabel}</span>
+                        <template lwc:if={hasWatchedJobs}>
+                            <span class="watch-count-pill">{watchedJobsBadgeLabel}</span>
+                        </template>
+                    </button>
+                    <button
+                        type="button"
+                        class={sectionScheduledTabClass}
+                        data-section="scheduled"
+                        onclick={handleSwitchSection}
+                    >
+                        <lightning-icon icon-name="utility:event" size="xx-small"></lightning-icon>
+                        <span>{scheduledTabLabel}</span>
+                    </button>
+                </div>
+
+                <div class="oc-toolbar-group">
+                    <template lwc:if={lastRefreshedLabel}>
+                        <span class="mono slds-text-color_weak">Updated: {lastRefreshedLabel}</span>
+                    </template>
+                    <select class="inline-input auto-refresh-select" onchange={handleAutoRefreshChange}>
+                        <template for:each={autoRefreshOptions} for:item="opt">
+                            <option key={opt.value} value={opt.value} selected={opt.selected}>{opt.label}</option>
+                        </template>
+                    </select>
+                    <lightning-button
+                        label="Refresh"
+                        variant="brand"
+                        icon-name="utility:refresh"
+                        onclick={handleRefreshNow}
+                        disabled={isLoading}
+                    ></lightning-button>
+                </div>
+            </div>
+
+            <!-- KPI Summary Strip -->
+            <div class="kpi-strip">
+                <div class={overallHealthPillClass}>
+                    <span class="kpi-label">Org Health</span>
+                    <span class="kpi-val">{overallHealthLabel}</span>
+                </div>
+                <div class={limitAlertsPillClass}>
+                    <span class="kpi-label">Limit Alerts</span>
+                    <span class="kpi-val">{limitsData.summary.alertCount}</span>
+                </div>
+                <div class="kpi-pill">
+                    <span class="kpi-label">Active Async</span>
+                    <span class="kpi-val">{asyncData.summary.activeCount}</span>
+                </div>
+                <div class={flexQueuePillClass}>
+                    <span class="kpi-label">Flex Queue</span>
+                    <span class="kpi-val">{flexQueueLabel}</span>
+                </div>
+                <div class={failedJobsPillClass}>
+                    <span class="kpi-label">Failed Async</span>
+                    <span class="kpi-val">{asyncData.summary.failedCount}</span>
+                </div>
+                <div class="kpi-pill">
+                    <span class="kpi-label">Scheduled Jobs</span>
+                    <span class="kpi-val">{cronData.summary.total}</span>
+                </div>
+            </div>
+        </div>
+
+        <template lwc:if={readOnlyMode}>
+            <div class="warn-banner">
+                Read-Only Safe Mode is active. Job abort actions are locked until Safe Mode is unlocked in the header.
+            </div>
+        </template>
+
+        <!-- Threshold Alert Banner -->
+        <template lwc:if={hasLimitAlerts}>
+            <div class={limitAlertBannerClass}>
+                <div class="toolbar-row">
+                    <div>
+                        <strong>{limitAlertHeadline}</strong>
+                        <div class="alert-chips-row slds-m-top_xx-small">
+                            <template for:each={topAlertLimits} for:item="al">
+                                <span key={al.apiName} class={al.badgeClass}> {al.apiName}: {al.percentLabel} </span>
+                            </template>
+                        </div>
+                    </div>
+                    <button type="button" class="icon-btn" onclick={handleViewAlertingLimits}>
+                        View Alerting Limits
+                    </button>
+                </div>
+            </div>
+        </template>
+
+        <!-- SECTION 1: ORG LIMITS DASHBOARD -->
+        <template lwc:if={isSectionLimits}>
+            <template lwc:if={limitsError}>
+                <div class="error-banner">{limitsError}</div>
+            </template>
+
+            <div class="panel-card">
+                <div class="toolbar-row slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <h2 class="section-heading">Core Org Limits</h2>
+                        <span class="slds-text-color_weak" style="font-size: 0.75rem">GET /limits/</span>
+                    </div>
+                    <div class="toolbar-group">
+                        <label class="threshold-label">
+                            Warn &ge;
+                            <input
+                                type="number"
+                                min="1"
+                                max="99"
+                                class="inline-input threshold-input warn-threshold-input"
+                                value={warnThreshold}
+                                oninput={handleWarnThresholdChange}
+                            />%
+                        </label>
+                        <label class="threshold-label">
+                            Critical &ge;
+                            <input
+                                type="number"
+                                min="1"
+                                max="100"
+                                class="inline-input threshold-input critical-threshold-input"
+                                value={criticalThreshold}
+                                oninput={handleCriticalThresholdChange}
+                            />%
+                        </label>
+                        <c-sf-action-menu
+                            label="Export"
+                            icon-name="utility:download"
+                            adaptive-label
+                            data-action="limits-export-menu"
+                            items={limitsExportMenuItems}
+                            onselect={handleLimitsExportMenuSelect}
+                        ></c-sf-action-menu>
+                    </div>
+                </div>
+
+                <template lwc:if={hasFeaturedLimits}>
+                    <div class="featured-limits-grid">
+                        <template for:each={featuredLimitsView} for:item="lim">
+                            <div key={lim.apiName} class={lim.cardClass}>
+                                <div class="limit-card-header">
+                                    <div>
+                                        <div class="limit-card-title">{lim.label}</div>
+                                        <div class="mono slds-text-color_weak" style="font-size: 0.7rem">
+                                            {lim.apiName}
+                                        </div>
+                                    </div>
+                                    <span class={lim.badgeClass}>{lim.badgeLabel}</span>
+                                </div>
+
+                                <div class="limit-metrics-row">
+                                    <span class="limit-percent mono">{lim.percentLabel}</span>
+                                    <span class="mono slds-text-color_weak">
+                                        {lim.formattedUsed} / {lim.formattedMax}
+                                    </span>
+                                </div>
+
+                                <div class="limit-bar-track">
+                                    <div class={lim.barClass} style={lim.barStyle}></div>
+                                </div>
+
+                                <div class="limit-card-footer">
+                                    <span class="mono slds-text-color_weak"> Remaining: {lim.formattedRemaining} </span>
+                                    <template lwc:if={lim.hasSubLimits}>
+                                        <button
+                                            type="button"
+                                            class="icon-btn"
+                                            data-limit={lim.apiName}
+                                            onclick={handleToggleSubLimits}
+                                        >
+                                            {lim.subLimitToggleLabel}
+                                        </button>
+                                    </template>
+                                </div>
+
+                                <template lwc:if={lim.isExpanded}>
+                                    <div class="sublimits-box">
+                                        <template for:each={lim.subLimits} for:item="sub">
+                                            <div key={sub.name} class="sublimit-row mono">
+                                                <span>{sub.name}</span>
+                                                <span>
+                                                    {sub.formattedUsed} / {sub.formattedMax} ({sub.percentLabel})
+                                                </span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                <template lwc:else>
+                    <div class="empty-state">
+                        <p>No core limit metrics loaded yet.</p>
+                    </div>
+                </template>
+            </div>
+
+            <!-- All Org Limits Filterable Table -->
+            <div class="panel-card">
+                <div class="toolbar-row slds-m-bottom_small">
+                    <div class="toolbar-group">
+                        <input
+                            type="search"
+                            class="inline-input limits-search-input"
+                            style="width: 260px"
+                            placeholder="Filter all org limits by name..."
+                            value={limitsSearchTerm}
+                            oninput={handleLimitsSearchChange}
+                        />
+                        <button type="button" class={alertsOnlyChipClass} onclick={handleToggleLimitsAlertsOnly}>
+                            Alerts Only ({limitsData.summary.alertCount})
+                        </button>
+                        <select class="inline-input" style="width: 195px" onchange={handleLimitsSortChange}>
+                            <template for:each={limitSortOptions} for:item="opt">
+                                <option key={opt.value} value={opt.value} selected={opt.selected}>{opt.label}</option>
+                            </template>
+                        </select>
+                    </div>
+                    <span class="mono slds-text-color_weak">{limitsCountSummary}</span>
+                </div>
+
+                <div class="chip-strip slds-m-bottom_small">
+                    <template for:each={limitCategoryChips} for:item="cat">
+                        <button
+                            key={cat.key}
+                            type="button"
+                            class={cat.chipClass}
+                            data-category={cat.key}
+                            onclick={handleSelectLimitCategory}
+                        >
+                            {cat.label}
+                        </button>
+                    </template>
+                </div>
+
+                <template lwc:if={hasFilteredLimits}>
+                    <div class="table-scroll-container">
+                        <table class="dev-table">
+                            <thead>
+                                <tr>
+                                    <th>Limit Name</th>
+                                    <th>Category</th>
+                                    <th>Status</th>
+                                    <th style="width: 210px">Usage</th>
+                                    <th>Used</th>
+                                    <th>Remaining</th>
+                                    <th>Max</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredAllLimits} for:item="lim">
+                                    <tr key={lim.apiName}>
+                                        <td>
+                                            <div><strong>{lim.label}</strong></div>
+                                            <div class="api-name-cell" style="font-size: 0.72rem">{lim.apiName}</div>
+                                            <template lwc:if={lim.hasSubLimits}>
+                                                <button
+                                                    type="button"
+                                                    class="icon-btn slds-m-top_xx-small"
+                                                    data-limit={lim.apiName}
+                                                    onclick={handleToggleSubLimits}
+                                                >
+                                                    {lim.subLimitToggleLabel}
+                                                </button>
+                                            </template>
+                                            <template lwc:if={lim.isExpanded}>
+                                                <div class="sublimits-box">
+                                                    <template for:each={lim.subLimits} for:item="sub">
+                                                        <div key={sub.name} class="sublimit-row mono">
+                                                            <span>{sub.name}</span>
+                                                            <span>
+                                                                {sub.formattedUsed} / {sub.formattedMax}
+                                                                ({sub.percentLabel})
+                                                            </span>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </td>
+                                        <td><span class="type-badge">{lim.category}</span></td>
+                                        <td><span class={lim.badgeClass}>{lim.badgeLabel}</span></td>
+                                        <td>
+                                            <div class="table-bar-cell">
+                                                <div class="limit-bar-track">
+                                                    <div class={lim.barClass} style={lim.barStyle}></div>
+                                                </div>
+                                                <span class="mono">{lim.percentLabel}</span>
+                                            </div>
+                                        </td>
+                                        <td class="mono">{lim.formattedUsed}</td>
+                                        <td class="mono">{lim.formattedRemaining}</td>
+                                        <td class="mono">{lim.formattedMax}</td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+                <template lwc:else>
+                    <div class="empty-state">
+                        <p>No org limits match the selected filters.</p>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <!-- SECTION 2: ASYNC APEX QUEUE MONITOR -->
+        <template lwc:if={isSectionAsync}>
+            <template lwc:if={asyncError}>
+                <div class="error-banner">{asyncError}</div>
+            </template>
+
+            <div class="panel-card">
+                <div class="toolbar-row slds-m-bottom_x-small">
+                    <div class="toolbar-group">
+                        <input
+                            type="search"
+                            class="inline-input async-search-input"
+                            style="width: 260px"
+                            placeholder="Search Class, Method, Job ID, Error, User..."
+                            value={asyncSearchTerm}
+                            oninput={handleAsyncSearchChange}
+                        />
+                        <button type="button" class={asyncErrorsOnlyChipClass} onclick={handleToggleAsyncErrorsOnly}>
+                            Errors Only
+                        </button>
+                        <button type="button" class={hideBatchWorkersChipClass} onclick={handleToggleHideBatchWorkers}>
+                            Hide Batch Workers
+                        </button>
+                    </div>
+                    <span class="mono slds-text-color_weak">{asyncCountSummary}</span>
+                </div>
+
+                <div class="chip-strip slds-m-bottom_xx-small">
+                    <template for:each={asyncJobTypeChips} for:item="jt">
+                        <button
+                            key={jt.key}
+                            type="button"
+                            class={jt.chipClass}
+                            data-jobtype={jt.key}
+                            onclick={handleSelectAsyncJobType}
+                        >
+                            {jt.label}
+                        </button>
+                    </template>
+                </div>
+
+                <div class="chip-strip">
+                    <template for:each={asyncStatusChips} for:item="st">
+                        <button
+                            key={st.key}
+                            type="button"
+                            class={st.chipClass}
+                            data-status={st.key}
+                            onclick={handleSelectAsyncStatus}
+                        >
+                            {st.label}
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="jobs-split-layout">
+                <div class="panel-card" style="padding: 0">
+                    <template lwc:if={hasFilteredAsyncJobs}>
+                        <div class="table-scroll-container">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Apex Class / Method</th>
+                                        <th>Type</th>
+                                        <th>Status</th>
+                                        <th>Progress</th>
+                                        <th>Errors</th>
+                                        <th>Duration</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={filteredAsyncJobs} for:item="job">
+                                        <tr
+                                            key={job.id}
+                                            class={job.rowClass}
+                                            data-id={job.id}
+                                            onclick={handleSelectAsyncRow}
+                                        >
+                                            <td>
+                                                <div><strong>{job.displayTitle}</strong></div>
+                                                <div class="mono slds-text-color_weak" style="font-size: 0.7rem">
+                                                    {job.id} &bull; {job.createdByName}
+                                                </div>
+                                            </td>
+                                            <td><span class={job.jobTypeBadgeClass}>{job.jobType}</span></td>
+                                            <td><span class={job.statusBadgeClass}>{job.status}</span></td>
+                                            <td>
+                                                <template lwc:if={job.hasProgress}>
+                                                    <div class="table-bar-cell">
+                                                        <div class="limit-bar-track">
+                                                            <div
+                                                                class="limit-bar-fill fill-active"
+                                                                style={job.progressStyle}
+                                                            ></div>
+                                                        </div>
+                                                        <span class="mono">{job.progressLabel}</span>
+                                                    </div>
+                                                </template>
+                                                <template lwc:else>
+                                                    <span class="mono slds-text-color_weak">&mdash;</span>
+                                                </template>
+                                            </td>
+                                            <td class="mono">{job.numberOfErrors}</td>
+                                            <td class="mono">{job.durationLabel}</td>
+                                            <td>
+                                                <div class="toolbar-group">
+                                                    <template lwc:if={job.canWatch}>
+                                                        <button
+                                                            type="button"
+                                                            class={job.watchBtnClass}
+                                                            data-action="watch-job"
+                                                            data-id={job.id}
+                                                            title={job.watchTitle}
+                                                            onclick={handleToggleWatchJob}
+                                                        >
+                                                            {job.watchLabel}
+                                                        </button>
+                                                    </template>
+                                                    <template lwc:if={job.canAbort}>
+                                                        <button
+                                                            type="button"
+                                                            class="icon-btn danger"
+                                                            data-id={job.id}
+                                                            disabled={job.abortDisabled}
+                                                            onclick={handleAbortAsyncJob}
+                                                        >
+                                                            Abort
+                                                        </button>
+                                                    </template>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>No AsyncApexJob records match the current filters.</p>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Right Inspector: Async Job Detail & Error Trace -->
+                <div class="panel-card">
+                    <template lwc:if={hasSelectedAsyncJob}>
+                        <div class="toolbar-row slds-m-bottom_x-small">
+                            <div>
+                                <h3 class="section-heading">{selectedAsyncJob.displayTitle}</h3>
+                                <div class="toolbar-group slds-m-top_xx-small">
+                                    <span class={selectedAsyncJob.jobTypeBadgeClass}>{selectedAsyncJob.jobType}</span>
+                                    <span class={selectedAsyncJob.statusBadgeClass}>{selectedAsyncJob.status}</span>
+                                </div>
+                            </div>
+                            <div class="toolbar-group">
+                                <template lwc:if={selectedAsyncJob.canWatch}>
+                                    <button
+                                        type="button"
+                                        class={selectedAsyncJob.watchBtnClass}
+                                        data-action="watch-job"
+                                        data-id={selectedAsyncJob.id}
+                                        onclick={handleToggleWatchJob}
+                                    >
+                                        {selectedAsyncJob.watchLabel}
+                                    </button>
+                                </template>
+                                <template lwc:if={selectedAsyncJob.canAbort}>
+                                    <lightning-button
+                                        label="Abort Job"
+                                        variant="destructive"
+                                        icon-name="utility:close"
+                                        disabled={isSelectedAsyncAbortDisabled}
+                                        onclick={handleAbortAsyncJob}
+                                    ></lightning-button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="detail-grid slds-m-bottom_small">
+                            <div class="detail-row">
+                                <span class="detail-key">Job ID</span>
+                                <span class="toolbar-group">
+                                    <span class="mono">{selectedAsyncJob.id}</span>
+                                    <button
+                                        type="button"
+                                        class="icon-btn"
+                                        data-copy={selectedAsyncJob.id}
+                                        onclick={handleCopyTextValue}
+                                    >
+                                        Copy
+                                    </button>
+                                </span>
+                            </div>
+                            <template lwc:if={selectedAsyncJob.apexClassId}>
+                                <div class="detail-row">
+                                    <span class="detail-key">ApexClass ID</span>
+                                    <button
+                                        type="button"
+                                        class="id-link"
+                                        data-record-id={selectedAsyncJob.apexClassId}
+                                        onclick={handleInspectRecordId}
+                                    >
+                                        {selectedAsyncJob.apexClassId}
+                                    </button>
+                                </div>
+                            </template>
+                            <template lwc:if={selectedAsyncJob.parentJobId}>
+                                <div class="detail-row">
+                                    <span class="detail-key">Parent Job ID</span>
+                                    <span class="mono">{selectedAsyncJob.parentJobId}</span>
+                                </div>
+                            </template>
+                            <div class="detail-row">
+                                <span class="detail-key">Created By</span>
+                                <button
+                                    type="button"
+                                    class="id-link"
+                                    data-record-id={selectedAsyncJob.createdById}
+                                    onclick={handleInspectRecordId}
+                                >
+                                    {selectedAsyncJob.createdByName}
+                                </button>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Created / Completed</span>
+                                <span class="mono">
+                                    {selectedAsyncJob.formattedCreated} &rarr; {selectedAsyncJob.formattedCompleted}
+                                    ({selectedAsyncJob.durationLabel})
+                                </span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Progress / Errors</span>
+                                <span class="mono">
+                                    {selectedAsyncJob.progressLabel} &bull; {selectedAsyncJob.numberOfErrors} error(s)
+                                </span>
+                            </div>
+                        </div>
+
+                        <template lwc:if={selectedAsyncJob.apexClassId}>
+                            <div class="slds-m-bottom_small">
+                                <lightning-button
+                                    label="Query Class Jobs in SOQL"
+                                    icon-name="utility:database"
+                                    onclick={handleQueryClassJobsInSoql}
+                                ></lightning-button>
+                            </div>
+                        </template>
+
+                        <template lwc:if={selectedAsyncJob.extendedStatus}>
+                            <div class="toolbar-row slds-m-bottom_xx-small">
+                                <span class="detail-key detail-key-danger">ExtendedStatus / Error Detail</span>
+                                <button
+                                    type="button"
+                                    class="icon-btn"
+                                    data-copy={selectedAsyncJob.extendedStatus}
+                                    onclick={handleCopyTextValue}
+                                >
+                                    Copy Error
+                                </button>
+                            </div>
+                            <pre class="error-trace-box">{selectedAsyncJob.extendedStatus}</pre>
+                        </template>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>Select an AsyncApexJob row on the left to inspect its progress and error details.</p>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </template>
+
+        <!-- SECTION 3: SCHEDULED JOBS (CRONTRIGGER / CRONJOBDETAIL) -->
+        <template lwc:if={isSectionScheduled}>
+            <template lwc:if={cronError}>
+                <div class="error-banner">{cronError}</div>
+            </template>
+
+            <div class="panel-card">
+                <div class="toolbar-row slds-m-bottom_x-small">
+                    <div class="toolbar-group">
+                        <input
+                            type="search"
+                            class="inline-input cron-search-input"
+                            style="width: 260px"
+                            placeholder="Search Job Name, Cron Expression, ID, User..."
+                            value={cronSearchTerm}
+                            oninput={handleCronSearchChange}
+                        />
+                        <button
+                            type="button"
+                            class={scheduledApexOnlyChipClass}
+                            onclick={handleToggleScheduledApexOnly}
+                        >
+                            Scheduled Apex Only
+                        </button>
+                    </div>
+                    <span class="mono slds-text-color_weak">{cronCountSummary}</span>
+                </div>
+
+                <div class="chip-strip">
+                    <template for:each={cronStateChips} for:item="st">
+                        <button
+                            key={st.key}
+                            type="button"
+                            class={st.chipClass}
+                            data-state={st.key}
+                            onclick={handleSelectCronState}
+                        >
+                            {st.label}
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="jobs-split-layout">
+                <div class="panel-card" style="padding: 0">
+                    <template lwc:if={hasFilteredCronJobs}>
+                        <div class="table-scroll-container">
+                            <table class="dev-table">
+                                <thead>
+                                    <tr>
+                                        <th>Job Name</th>
+                                        <th>Job Type</th>
+                                        <th>State</th>
+                                        <th>Cron Expression</th>
+                                        <th>Next Fire</th>
+                                        <th>Triggered</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={filteredCronJobs} for:item="job">
+                                        <tr
+                                            key={job.id}
+                                            class={job.rowClass}
+                                            data-id={job.id}
+                                            onclick={handleSelectCronRow}
+                                        >
+                                            <td>
+                                                <div><strong>{job.jobName}</strong></div>
+                                                <div class="mono slds-text-color_weak" style="font-size: 0.7rem">
+                                                    {job.id} &bull; {job.createdByName}
+                                                </div>
+                                            </td>
+                                            <td><span class="type-badge">{job.jobTypeLabel}</span></td>
+                                            <td><span class={job.stateBadgeClass}>{job.state}</span></td>
+                                            <td class="mono">{job.cronExpression}</td>
+                                            <td class="mono">{job.formattedNextFire}</td>
+                                            <td class="mono">{job.timesTriggered}</td>
+                                            <td>
+                                                <template lwc:if={job.canAbort}>
+                                                    <button
+                                                        type="button"
+                                                        class="icon-btn danger"
+                                                        data-id={job.id}
+                                                        disabled={job.abortDisabled}
+                                                        onclick={handleAbortCronJob}
+                                                    >
+                                                        Abort
+                                                    </button>
+                                                </template>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>No scheduled CronTrigger jobs match the current filters.</p>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Right Inspector: CronTrigger Detail -->
+                <div class="panel-card">
+                    <template lwc:if={hasSelectedCronJob}>
+                        <div class="toolbar-row slds-m-bottom_x-small">
+                            <div>
+                                <h3 class="section-heading">{selectedCronJob.jobName}</h3>
+                                <div class="toolbar-group slds-m-top_xx-small">
+                                    <span class="type-badge">{selectedCronJob.jobTypeLabel}</span>
+                                    <span class={selectedCronJob.stateBadgeClass}>{selectedCronJob.state}</span>
+                                </div>
+                            </div>
+                            <template lwc:if={selectedCronJob.canAbort}>
+                                <lightning-button
+                                    label="Abort Scheduled Job"
+                                    variant="destructive"
+                                    icon-name="utility:close"
+                                    disabled={isSelectedCronAbortDisabled}
+                                    onclick={handleAbortCronJob}
+                                ></lightning-button>
+                            </template>
+                        </div>
+
+                        <div class="detail-grid">
+                            <div class="detail-row">
+                                <span class="detail-key">CronTrigger ID</span>
+                                <span class="toolbar-group">
+                                    <span class="mono">{selectedCronJob.id}</span>
+                                    <button
+                                        type="button"
+                                        class="icon-btn"
+                                        data-copy={selectedCronJob.id}
+                                        onclick={handleCopyTextValue}
+                                    >
+                                        Copy
+                                    </button>
+                                </span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Cron Expression</span>
+                                <span class="mono">{selectedCronJob.cronExpression}</span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Next Fire Time</span>
+                                <span class="mono">{selectedCronJob.formattedNextFire}</span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Previous Fire Time</span>
+                                <span class="mono">{selectedCronJob.formattedPrevFire}</span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Times Triggered</span>
+                                <span class="mono">{selectedCronJob.timesTriggered}</span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Time Zone</span>
+                                <span class="mono">{selectedCronJob.timeZoneSidKey}</span>
+                            </div>
+                            <div class="detail-row">
+                                <span class="detail-key">Created By</span>
+                                <button
+                                    type="button"
+                                    class="id-link"
+                                    data-record-id={selectedCronJob.createdById}
+                                    onclick={handleInspectRecordId}
+                                >
+                                    {selectedCronJob.createdByName}
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-state">
+                            <p>Select a scheduled job on the left to inspect its CronTrigger schedule details.</p>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </template>
+    </div>
+</template>

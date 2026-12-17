@@ -1,0 +1,965 @@
+<apex:page
+    showHeader="false"
+    sidebar="false"
+    standardStylesheets="false"
+    applyHtmlTag="true"
+    applyBodyTag="true"
+    docType="html-5.0"
+>
+    <html>
+        <head>
+            <meta charset="utf-8" />
+            <title>OrgCockpit REST Bridge</title>
+        </head>
+        <body style="margin: 0; padding: 0; overflow: hidden; background: transparent">
+            <script>
+                (function () {
+                    'use strict';
+
+                    var SESSION_ID = '{!$Api.Session_ID}';
+                    var BRIDGE_ID = '';
+                    try {
+                        if (typeof URLSearchParams === 'function') {
+                            BRIDGE_ID = new URLSearchParams(window.location.search).get('bridgeId') || '';
+                        }
+                    } catch (e) {
+                        BRIDGE_ID = '';
+                    }
+                    var FALLBACK_API_VERSION = 'v66.0';
+                    var BRIDGE_CTX_TTL_MS = 30 * 60 * 1000;
+                    var ORG_INFO = {
+                        userId: '{!JSENCODE($User.Id)}',
+                        username: '{!JSENCODE($User.Username)}',
+                        firstName: '{!JSENCODE($User.FirstName)}',
+                        lastName: '{!JSENCODE($User.LastName)}',
+                        profileId: '{!JSENCODE($User.ProfileId)}',
+                        orgId: '{!JSENCODE($Organization.Id)}',
+                        orgName: '{!JSENCODE($Organization.Name)}',
+                        vfOrigin: window.location.origin
+                    };
+                    var BRIDGE_CTX_CACHE_KEY = 'orgcockpit_bridge_ctx_' + (ORG_INFO.orgId || 'default');
+                    var inFlightByCancelKey = {};
+
+                    function readCachedBridgeContext() {
+                        try {
+                            if (typeof window.sessionStorage === 'undefined') return null;
+                            var raw = window.sessionStorage.getItem(BRIDGE_CTX_CACHE_KEY);
+                            if (!raw) return null;
+                            var parsed = JSON.parse(raw);
+                            if (
+                                !parsed ||
+                                typeof parsed !== 'object' ||
+                                typeof parsed.apiVersion !== 'string' ||
+                                !parsed.apiVersion ||
+                                !Number.isFinite(parsed.ts) ||
+                                Date.now() - parsed.ts > BRIDGE_CTX_TTL_MS
+                            ) {
+                                return null;
+                            }
+                            return parsed;
+                        } catch (e) {
+                            return null;
+                        }
+                    }
+
+                    function writeCachedBridgeContext(ctx) {
+                        try {
+                            if (typeof window.sessionStorage === 'undefined') return;
+                            window.sessionStorage.setItem(BRIDGE_CTX_CACHE_KEY, JSON.stringify(ctx));
+                        } catch (e) {
+                            // Ignore restricted iframe sessionStorage errors
+                        }
+                    }
+
+                    var cachedBridgeContext = readCachedBridgeContext();
+                    if (cachedBridgeContext) {
+                        ORG_INFO.apiVersion = cachedBridgeContext.apiVersion;
+                        if (cachedBridgeContext.hasOrgEnv) {
+                            ORG_INFO.organizationType = cachedBridgeContext.organizationType || '';
+                            ORG_INFO.isSandbox = Boolean(cachedBridgeContext.isSandbox);
+                            ORG_INFO.instanceName = cachedBridgeContext.instanceName || '';
+                            ORG_INFO.trialExpirationDate = cachedBridgeContext.trialExpirationDate || null;
+                            ORG_INFO.isScratch = Boolean(cachedBridgeContext.isScratch);
+                        }
+                    }
+
+                    function selectApiVersion(versions) {
+                        var best = null;
+                        if (Array.isArray(versions)) {
+                            for (var entry of versions) {
+                                var match =
+                                    entry && typeof entry.version === 'string' && /^(\d+)\.(\d+)$/.exec(entry.version);
+                                if (!match) continue;
+                                var major = Number(match[1]);
+                                var minor = Number(match[2]);
+                                if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || major < 1) continue;
+                                if (!best || major > best.major || (major === best.major && minor > best.minor)) {
+                                    best = { major: major, minor: minor };
+                                }
+                            }
+                        }
+                        return best ? 'v' + best.major + '.' + best.minor : FALLBACK_API_VERSION;
+                    }
+
+                    async function discoverApiVersion() {
+                        if (cachedBridgeContext && cachedBridgeContext.apiVersion) {
+                            return cachedBridgeContext.apiVersion;
+                        }
+                        var controller = new AbortController();
+                        var timer;
+                        try {
+                            var deadline = new Promise(function (resolve) {
+                                timer = setTimeout(function () {
+                                    resolve(FALLBACK_API_VERSION);
+                                    controller.abort();
+                                }, 3000);
+                            });
+                            var discovery = fetch('/services/data/', {
+                                headers: { Accept: 'application/json' },
+                                signal: controller.signal
+                            }).then(async function (response) {
+                                return response.ok ? selectApiVersion(await response.json()) : FALLBACK_API_VERSION;
+                            });
+                            return await Promise.race([discovery, deadline]);
+                        } catch (err) {
+                            return FALLBACK_API_VERSION;
+                        } finally {
+                            clearTimeout(timer);
+                        }
+                    }
+
+                    var apiVersionReady = discoverApiVersion().then(function (version) {
+                        ORG_INFO.apiVersion = version;
+                        return version;
+                    });
+
+                    async function discoverOrgEnvironment(apiVersion) {
+                        if (cachedBridgeContext && cachedBridgeContext.hasOrgEnv) {
+                            return;
+                        }
+                        var controller = new AbortController();
+                        var timer;
+                        try {
+                            var deadline = new Promise(function (resolve) {
+                                timer = setTimeout(function () {
+                                    controller.abort();
+                                    resolve(null);
+                                }, 2500);
+                            });
+                            var orgQuery =
+                                'SELECT Id, Name, OrganizationType, IsSandbox, InstanceName, TrialExpirationDate FROM Organization LIMIT 1';
+                            var discovery = fetch(
+                                '/services/data/' + apiVersion + '/query/?q=' + encodeURIComponent(orgQuery),
+                                {
+                                    headers: {
+                                        Authorization: 'Bearer ' + SESSION_ID,
+                                        Accept: 'application/json'
+                                    },
+                                    signal: controller.signal
+                                }
+                            ).then(async function (response) {
+                                if (!response.ok) return null;
+                                var json = await response.json();
+                                return json && Array.isArray(json.records) && json.records.length > 0
+                                    ? json.records[0]
+                                    : null;
+                            });
+                            var rec = await Promise.race([discovery, deadline]);
+                            if (rec) {
+                                ORG_INFO.organizationType = rec.OrganizationType || '';
+                                ORG_INFO.isSandbox = Boolean(rec.IsSandbox);
+                                ORG_INFO.instanceName = rec.InstanceName || '';
+                                ORG_INFO.trialExpirationDate = rec.TrialExpirationDate || null;
+                                ORG_INFO.isScratch =
+                                    Boolean(rec.IsSandbox && rec.TrialExpirationDate) ||
+                                    window.location.hostname.toLowerCase().indexOf('.scratch.') !== -1;
+                                writeCachedBridgeContext({
+                                    apiVersion: apiVersion,
+                                    organizationType: ORG_INFO.organizationType,
+                                    isSandbox: ORG_INFO.isSandbox,
+                                    instanceName: ORG_INFO.instanceName,
+                                    trialExpirationDate: ORG_INFO.trialExpirationDate,
+                                    isScratch: ORG_INFO.isScratch,
+                                    hasOrgEnv: true,
+                                    ts: Date.now()
+                                });
+                            }
+                        } catch (err) {
+                            // Ignore org metadata discovery failures so bridge initialization remains resilient
+                        } finally {
+                            clearTimeout(timer);
+                        }
+                    }
+
+                    var orgContextReady = apiVersionReady.then(async function (version) {
+                        await discoverOrgEnvironment(version);
+                        return version;
+                    });
+
+                    function isAllowedSalesforceOrigin(origin) {
+                        if (!origin || typeof origin !== 'string') return false;
+                        try {
+                            var u = new URL(origin);
+                            var h = u.hostname.toLowerCase();
+                            return (
+                                h.endsWith('.lightning.force.com') ||
+                                h.endsWith('.my.salesforce.com') ||
+                                h.endsWith('.vf.force.com') ||
+                                h.endsWith('.visualforce.com') ||
+                                h.endsWith('.salesforce-setup.com') ||
+                                h.endsWith('.lightning.force.mil') ||
+                                h.endsWith('.my.salesforce.mil') ||
+                                h.endsWith('.vf.force.mil') ||
+                                h.endsWith('.salesforce-setup.mil') ||
+                                h.endsWith('.lightning.crmforce.mil') ||
+                                h.endsWith('.sfcrmapps.cn')
+                            );
+                        } catch (e) {
+                            return false;
+                        }
+                    }
+
+                    function sendResponse(targetOrigin, requestId, ok, status, data, error) {
+                        if (!window.parent || window.parent === window) return;
+                        window.parent.postMessage(
+                            {
+                                source: 'ORGCOCKPIT_BRIDGE',
+                                bridgeId: BRIDGE_ID,
+                                requestId: requestId,
+                                ok: ok,
+                                status: status,
+                                data: data,
+                                error: error
+                            },
+                            targetOrigin || '*'
+                        );
+                    }
+
+                    async function handleRestRequest(payload) {
+                        var path = payload.path || '';
+                        if (!path.startsWith('/services/data/')) {
+                            var apiVersion = await apiVersionReady;
+                            path = '/services/data/' + apiVersion + (path.startsWith('/') ? '' : '/') + path;
+                        }
+                        var method = (payload.method || 'GET').toUpperCase();
+                        var headers = {
+                            Authorization: 'Bearer ' + SESSION_ID,
+                            Accept: payload.responseType === 'text' ? 'text/plain, */*' : 'application/json'
+                        };
+                        if (payload.body !== undefined && payload.body !== null) {
+                            headers['Content-Type'] = 'application/json; charset=UTF-8';
+                        }
+                        if (payload.headers && typeof payload.headers === 'object') {
+                            Object.keys(payload.headers).forEach(function (k) {
+                                var lower = k.toLowerCase();
+                                if (lower === 'authorization') return;
+                                Object.keys(headers).forEach(function (existing) {
+                                    if (existing.toLowerCase() === lower) {
+                                        delete headers[existing];
+                                    }
+                                });
+                                if (payload.headers[k] !== null && payload.headers[k] !== undefined) {
+                                    headers[k] = payload.headers[k];
+                                }
+                            });
+                        }
+
+                        var fetchOpts = {
+                            method: method,
+                            headers: headers
+                        };
+                        if (
+                            payload.body !== undefined &&
+                            payload.body !== null &&
+                            method !== 'GET' &&
+                            method !== 'HEAD'
+                        ) {
+                            fetchOpts.body =
+                                typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body);
+                        }
+
+                        var cancelKey =
+                            payload && typeof payload.cancelKey === 'string' ? payload.cancelKey.trim() : '';
+                        var abortController = null;
+                        if (cancelKey && typeof AbortController === 'function') {
+                            if (inFlightByCancelKey[cancelKey]) {
+                                try {
+                                    inFlightByCancelKey[cancelKey].abort();
+                                } catch (abortErr) {
+                                    // Ignore abort errors
+                                }
+                            }
+                            abortController = new AbortController();
+                            inFlightByCancelKey[cancelKey] = abortController;
+                            fetchOpts.signal = abortController.signal;
+                        }
+
+                        var started = Date.now();
+                        var resp;
+                        var serverDate = null;
+                        var durationMs = 0;
+                        var rawText = '';
+                        try {
+                            resp = await fetch(path, fetchOpts);
+                            serverDate =
+                                resp && resp.headers && typeof resp.headers.get === 'function'
+                                    ? resp.headers.get('Date')
+                                    : null;
+                            durationMs = Date.now() - started;
+                            rawText = await resp.text();
+                        } catch (fetchErr) {
+                            if (fetchErr && fetchErr.name === 'AbortError') {
+                                return {
+                                    ok: false,
+                                    status: 0,
+                                    aborted: true,
+                                    data: null,
+                                    durationMs: Date.now() - started,
+                                    error: 'Request aborted'
+                                };
+                            }
+                            throw fetchErr;
+                        } finally {
+                            if (cancelKey && abortController && inFlightByCancelKey[cancelKey] === abortController) {
+                                delete inFlightByCancelKey[cancelKey];
+                            }
+                        }
+
+                        var parsed = rawText;
+                        if (payload.responseType !== 'text') {
+                            if (rawText && rawText.trim().length > 0) {
+                                try {
+                                    parsed = JSON.parse(rawText);
+                                } catch (e) {
+                                    parsed = rawText;
+                                }
+                            } else {
+                                parsed = null;
+                            }
+                        }
+
+                        if (!resp.ok) {
+                            var errMsg = 'HTTP ' + resp.status + ' ' + resp.statusText;
+                            if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].message) {
+                                errMsg = parsed
+                                    .map(function (item) {
+                                        var fieldsSuffix =
+                                            item.fields && item.fields.length
+                                                ? ' [Fields: ' + item.fields.join(', ') + ']'
+                                                : '';
+                                        return (
+                                            (item.errorCode ? item.errorCode + ': ' : '') + item.message + fieldsSuffix
+                                        );
+                                    })
+                                    .join(' | ');
+                            } else if (Array.isArray(parsed) && parsed.length > 0 && Array.isArray(parsed[0].errors)) {
+                                var saveErrors = [];
+                                var rollbackErrors = [];
+                                parsed.forEach(function (item) {
+                                    if (!item || item.success !== false || !Array.isArray(item.errors)) return;
+                                    item.errors.forEach(function (e) {
+                                        var fieldsSuffix =
+                                            e.fields && e.fields.length ? ' [Fields: ' + e.fields.join(', ') + ']' : '';
+                                        var text =
+                                            (e.statusCode ? e.statusCode + ': ' : '') +
+                                            (e.message || 'Save error') +
+                                            fieldsSuffix;
+                                        if (e.statusCode === 'ALL_OR_NONE_OPERATION_ROLLED_BACK') {
+                                            rollbackErrors.push(text);
+                                        } else {
+                                            saveErrors.push(text);
+                                        }
+                                    });
+                                });
+                                var chosen = saveErrors.length > 0 ? saveErrors : rollbackErrors;
+                                if (chosen.length > 0) {
+                                    errMsg = chosen.slice(0, 5).join(' | ');
+                                }
+                            } else if (parsed && parsed.message) {
+                                errMsg = parsed.message;
+                            } else if (typeof parsed === 'string' && parsed.trim()) {
+                                errMsg = parsed.trim().slice(0, 500);
+                            }
+                            return {
+                                ok: false,
+                                status: resp.status,
+                                data: parsed,
+                                durationMs: durationMs,
+                                serverDate: serverDate,
+                                error: errMsg
+                            };
+                        }
+
+                        return {
+                            ok: true,
+                            status: resp.status,
+                            data: parsed,
+                            durationMs: durationMs,
+                            serverDate: serverDate,
+                            error: null
+                        };
+                    }
+
+                    var cometdClientId = null;
+                    var cometdMsgId = 0;
+                    var cometdSubscriptions = {};
+                    var cometdParentOrigin = '';
+                    var cometdLoopRunning = false;
+                    var cometdFirstConnect = true;
+                    var cometdConnectAbort = null;
+                    var cometdConnectTimer = null;
+                    var cometdRetryResolve = null;
+                    var cometdHandshakePromise = null;
+
+                    var LIVE_RECORD_STORAGE_KEY = 'orgcockpit_vf_live_record_v1_' + (ORG_INFO.orgId || 'default');
+                    var liveRecordParentOrigin = '';
+                    var liveRecordChannel = null;
+                    try {
+                        if (typeof BroadcastChannel === 'function') {
+                            liveRecordChannel = new BroadcastChannel(LIVE_RECORD_STORAGE_KEY);
+                        }
+                    } catch (e) {
+                        liveRecordChannel = null;
+                    }
+
+                    function relayLiveRecordToParent(payload) {
+                        if (!window.parent || window.parent === window || !payload || !payload.recordId) return;
+                        window.parent.postMessage(
+                            {
+                                source: 'ORGCOCKPIT_BRIDGE',
+                                bridgeId: BRIDGE_ID,
+                                type: 'LIVE_RECORD_SYNC',
+                                data: payload
+                            },
+                            liveRecordParentOrigin || cometdParentOrigin || '*'
+                        );
+                    }
+
+                    if (liveRecordChannel) {
+                        liveRecordChannel.onmessage = function (evt) {
+                            relayLiveRecordToParent(evt && evt.data);
+                        };
+                    }
+
+                    window.addEventListener('storage', function (evt) {
+                        if (!evt || evt.key !== LIVE_RECORD_STORAGE_KEY || !evt.newValue) return;
+                        try {
+                            relayLiveRecordToParent(JSON.parse(evt.newValue));
+                        } catch (e) {
+                            // Ignore malformed storage payload
+                        }
+                    });
+
+                    function postBridgePush(type, data) {
+                        if (!window.parent || window.parent === window || !cometdParentOrigin) return;
+                        window.parent.postMessage(
+                            {
+                                source: 'ORGCOCKPIT_BRIDGE',
+                                bridgeId: BRIDGE_ID,
+                                type: type,
+                                data: data
+                            },
+                            cometdParentOrigin
+                        );
+                    }
+
+                    async function getCometdEndpoint() {
+                        var version = await apiVersionReady;
+                        return '/cometd/' + String(version || FALLBACK_API_VERSION).replace(/^v/i, '');
+                    }
+
+                    function dispatchBayeuxEvents(messages) {
+                        if (!Array.isArray(messages)) return;
+                        for (var i = 0; i < messages.length; i++) {
+                            var m = messages[i];
+                            if (!m || typeof m !== 'object') continue;
+                            if (m.channel && !m.channel.startsWith('/meta/') && m.data !== undefined) {
+                                if (
+                                    cometdSubscriptions[m.channel] &&
+                                    m.data &&
+                                    m.data.event &&
+                                    m.data.event.replayId !== undefined &&
+                                    m.data.event.replayId !== null
+                                ) {
+                                    cometdSubscriptions[m.channel].lastReplayId = m.data.event.replayId;
+                                }
+                                postBridgePush('COMETD_EVENT', {
+                                    channel: m.channel,
+                                    data: m.data
+                                });
+                            }
+                        }
+                    }
+
+                    async function postBayeux(messages, signal) {
+                        var endpoint = await getCometdEndpoint();
+                        var fetchOpts = {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                Authorization: 'Bearer ' + SESSION_ID,
+                                'Content-Type': 'application/json; charset=UTF-8',
+                                Accept: 'application/json'
+                            },
+                            body: JSON.stringify(messages)
+                        };
+                        if (signal) {
+                            fetchOpts.signal = signal;
+                        }
+                        var resp = await fetch(endpoint, fetchOpts);
+                        var rawText = await resp.text();
+                        var parsed = [];
+                        if (rawText && rawText.trim().length > 0) {
+                            try {
+                                parsed = JSON.parse(rawText);
+                            } catch (e) {
+                                throw new Error(
+                                    'HTTP ' + resp.status + ' invalid CometD response: ' + rawText.slice(0, 200)
+                                );
+                            }
+                        }
+                        if (!resp.ok) {
+                            var errMsg =
+                                Array.isArray(parsed) && parsed[0] && parsed[0].error
+                                    ? parsed[0].error
+                                    : 'HTTP ' + resp.status + ' ' + resp.statusText;
+                            throw new Error(errMsg);
+                        }
+                        if (Array.isArray(parsed)) {
+                            dispatchBayeuxEvents(parsed);
+                        }
+                        return Array.isArray(parsed) ? parsed : [];
+                    }
+
+                    async function ensureCometdHandshake() {
+                        if (cometdClientId) return cometdClientId;
+                        if (cometdHandshakePromise) return cometdHandshakePromise;
+
+                        cometdHandshakePromise = (async function () {
+                            try {
+                                var responses = await postBayeux([
+                                    {
+                                        id: String(++cometdMsgId),
+                                        channel: '/meta/handshake',
+                                        version: '1.0',
+                                        minimumVersion: '1.0',
+                                        supportedConnectionTypes: ['long-polling'],
+                                        ext: { replay: true }
+                                    }
+                                ]);
+                                var hs =
+                                    responses.find(function (r) {
+                                        return r && r.channel === '/meta/handshake';
+                                    }) || responses[0];
+                                if (!hs || !hs.successful || !hs.clientId) {
+                                    throw new Error((hs && hs.error) || 'CometD handshake failed.');
+                                }
+                                cometdClientId = hs.clientId;
+                                cometdFirstConnect = true;
+                                return cometdClientId;
+                            } finally {
+                                cometdHandshakePromise = null;
+                            }
+                        })();
+                        return cometdHandshakePromise;
+                    }
+
+                    async function subscribeSingleCometdChannel(channel, replayId) {
+                        var clientId = await ensureCometdHandshake();
+                        var replayExt = {};
+                        replayExt[channel] = replayId;
+                        var responses = await postBayeux([
+                            {
+                                id: String(++cometdMsgId),
+                                channel: '/meta/subscribe',
+                                clientId: clientId,
+                                subscription: channel,
+                                ext: { replay: replayExt }
+                            }
+                        ]);
+                        var subResp =
+                            responses.find(function (r) {
+                                return r && r.channel === '/meta/subscribe';
+                            }) || responses[0];
+                        if (!subResp || !subResp.successful) {
+                            var errText = (subResp && subResp.error) || 'CometD subscribe failed.';
+                            if (errText.indexOf('403') !== -1 || errText.indexOf('Unknown client') !== -1) {
+                                cometdClientId = null;
+                                clientId = await ensureCometdHandshake();
+                                var retryResponses = await postBayeux([
+                                    {
+                                        id: String(++cometdMsgId),
+                                        channel: '/meta/subscribe',
+                                        clientId: clientId,
+                                        subscription: channel,
+                                        ext: { replay: replayExt }
+                                    }
+                                ]);
+                                var retryResp =
+                                    retryResponses.find(function (r) {
+                                        return r && r.channel === '/meta/subscribe';
+                                    }) || retryResponses[0];
+                                if (!retryResp || !retryResp.successful) {
+                                    throw new Error(
+                                        (retryResp && retryResp.error) || 'CometD subscribe failed after re-handshake.'
+                                    );
+                                }
+                                return retryResp;
+                            }
+                            throw new Error(errText);
+                        }
+                        return subResp;
+                    }
+
+                    async function resubscribeAllCometdChannels() {
+                        var channels = Object.keys(cometdSubscriptions);
+                        for (var i = 0; i < channels.length; i++) {
+                            var ch = channels[i];
+                            var info = cometdSubscriptions[ch];
+                            if (!info) continue;
+                            var replayToUse =
+                                info.lastReplayId !== undefined && info.lastReplayId !== null
+                                    ? info.lastReplayId
+                                    : info.replayId;
+                            await subscribeSingleCometdChannel(ch, replayToUse);
+                        }
+                    }
+
+                    function waitCometdRetry(ms) {
+                        return new Promise(function (resolve) {
+                            cometdRetryResolve = resolve;
+                            cometdConnectTimer = setTimeout(function () {
+                                cometdConnectTimer = null;
+                                cometdRetryResolve = null;
+                                resolve();
+                            }, ms);
+                        });
+                    }
+
+                    function stopCometdLoop(sendDisconnect) {
+                        if (cometdConnectTimer) {
+                            clearTimeout(cometdConnectTimer);
+                            cometdConnectTimer = null;
+                        }
+                        if (cometdRetryResolve) {
+                            var resolver = cometdRetryResolve;
+                            cometdRetryResolve = null;
+                            resolver();
+                        }
+                        if (cometdConnectAbort) {
+                            try {
+                                cometdConnectAbort.abort();
+                            } catch (e) {
+                                // Ignore abort errors
+                            }
+                            cometdConnectAbort = null;
+                        }
+                        var clientToDisconnect = cometdClientId;
+                        if (sendDisconnect && clientToDisconnect) {
+                            cometdClientId = null;
+                            cometdHandshakePromise = null;
+                            postBayeux([
+                                {
+                                    id: String(++cometdMsgId),
+                                    channel: '/meta/disconnect',
+                                    clientId: clientToDisconnect
+                                }
+                            ]).catch(function () {});
+                        }
+                    }
+
+                    async function startCometdConnectLoop() {
+                        if (cometdLoopRunning) return;
+                        cometdLoopRunning = true;
+                        try {
+                            while (Object.keys(cometdSubscriptions).length > 0) {
+                                if (!cometdClientId) {
+                                    await ensureCometdHandshake();
+                                    await resubscribeAllCometdChannels();
+                                }
+                                var connectMsg = {
+                                    id: String(++cometdMsgId),
+                                    channel: '/meta/connect',
+                                    clientId: cometdClientId,
+                                    connectionType: 'long-polling'
+                                };
+                                if (cometdFirstConnect) {
+                                    connectMsg.advice = { timeout: 0 };
+                                    cometdFirstConnect = false;
+                                }
+                                cometdConnectAbort =
+                                    typeof AbortController === 'function' ? new AbortController() : null;
+                                var signal = cometdConnectAbort ? cometdConnectAbort.signal : undefined;
+                                var responses;
+                                try {
+                                    responses = await postBayeux([connectMsg], signal);
+                                } catch (err) {
+                                    if (err && err.name === 'AbortError') {
+                                        break;
+                                    }
+                                    if (Object.keys(cometdSubscriptions).length === 0) {
+                                        break;
+                                    }
+                                    postBridgePush('COMETD_ERROR', {
+                                        message: err && err.message ? err.message : String(err)
+                                    });
+                                    await waitCometdRetry(3000);
+                                    continue;
+                                } finally {
+                                    cometdConnectAbort = null;
+                                }
+
+                                if (Object.keys(cometdSubscriptions).length === 0) {
+                                    break;
+                                }
+
+                                var connectResp = responses.find(function (r) {
+                                    return r && r.channel === '/meta/connect';
+                                });
+                                if (connectResp && connectResp.successful === false) {
+                                    var errStr = connectResp.error || 'CometD connect error.';
+                                    var advice = connectResp.advice || {};
+                                    if (errStr.indexOf('BAYEUX_BROWSER') !== -1 || advice.reconnect === 'none') {
+                                        postBridgePush('COMETD_ERROR', {
+                                            message:
+                                                errStr +
+                                                ' (Browser blocked the Visualforce BAYEUX_BROWSER cookie in this context; open the Full Screen Tab or allow cookies for Salesforce.)'
+                                        });
+                                        break;
+                                    }
+                                    if (
+                                        advice.reconnect === 'handshake' ||
+                                        errStr.indexOf('403') !== -1 ||
+                                        errStr.indexOf('Unknown client') !== -1
+                                    ) {
+                                        cometdClientId = null;
+                                        await ensureCometdHandshake();
+                                        await resubscribeAllCometdChannels();
+                                        continue;
+                                    }
+                                    postBridgePush('COMETD_ERROR', {
+                                        message: errStr,
+                                        channel: '/meta/connect',
+                                        advice: advice
+                                    });
+                                    await waitCometdRetry(Math.max(2000, Number(advice.interval) || 2000));
+                                } else if (connectResp && connectResp.advice && connectResp.advice.interval > 0) {
+                                    await waitCometdRetry(connectResp.advice.interval);
+                                }
+                            }
+                        } catch (loopErr) {
+                            if (Object.keys(cometdSubscriptions).length > 0) {
+                                postBridgePush('COMETD_ERROR', {
+                                    message: loopErr && loopErr.message ? loopErr.message : String(loopErr)
+                                });
+                            }
+                        } finally {
+                            cometdLoopRunning = false;
+                        }
+                    }
+
+                    window.addEventListener('message', async function (event) {
+                        if (!isAllowedSalesforceOrigin(event.origin)) {
+                            return;
+                        }
+                        var msg = event.data;
+                        if (!msg || msg.source !== 'ORGCOCKPIT_LWC') {
+                            return;
+                        }
+                        liveRecordParentOrigin = event.origin;
+                        var requestId = msg.requestId;
+                        var action = msg.action;
+
+                        try {
+                            if (action === 'PING' || action === 'GET_ORG_INFO') {
+                                await orgContextReady;
+                                sendResponse(event.origin, requestId, true, 200, ORG_INFO, null);
+                                return;
+                            }
+                            if (action === 'REST_REQUEST') {
+                                var res = await handleRestRequest(msg.payload || {});
+                                sendResponse(
+                                    event.origin,
+                                    requestId,
+                                    res.ok,
+                                    res.status,
+                                    {
+                                        body: res.data,
+                                        durationMs: res.durationMs,
+                                        serverDate: res.serverDate || null,
+                                        aborted: Boolean(res.aborted)
+                                    },
+                                    res.error
+                                );
+                                return;
+                            }
+                            if (action === 'COMETD_SUBSCRIBE') {
+                                var subPayload = msg.payload || {};
+                                var subChannel = String(subPayload.channel || '').trim();
+                                var subReplayId = Number(subPayload.replayId);
+                                if (!subChannel || !Number.isInteger(subReplayId)) {
+                                    sendResponse(
+                                        event.origin,
+                                        requestId,
+                                        false,
+                                        400,
+                                        null,
+                                        'Invalid CometD channel or replayId.'
+                                    );
+                                    return;
+                                }
+                                cometdParentOrigin = event.origin;
+                                await subscribeSingleCometdChannel(subChannel, subReplayId);
+                                cometdSubscriptions[subChannel] = {
+                                    replayId: subReplayId,
+                                    lastReplayId: null
+                                };
+                                startCometdConnectLoop();
+                                sendResponse(
+                                    event.origin,
+                                    requestId,
+                                    true,
+                                    200,
+                                    {
+                                        channel: subChannel,
+                                        replayId: subReplayId,
+                                        clientId: cometdClientId,
+                                        transport: 'cometd_bridge'
+                                    },
+                                    null
+                                );
+                                return;
+                            }
+                            if (action === 'COMETD_UNSUBSCRIBE') {
+                                var unsubPayload = msg.payload || {};
+                                var unsubChannel = String(unsubPayload.channel || '').trim();
+                                if (unsubChannel && cometdSubscriptions[unsubChannel]) {
+                                    delete cometdSubscriptions[unsubChannel];
+                                }
+                                if (unsubChannel && cometdClientId) {
+                                    try {
+                                        await postBayeux([
+                                            {
+                                                id: String(++cometdMsgId),
+                                                channel: '/meta/unsubscribe',
+                                                clientId: cometdClientId,
+                                                subscription: unsubChannel
+                                            }
+                                        ]);
+                                    } catch (unsubErr) {
+                                        // Ignore unsubscribe failures if session already closed
+                                    }
+                                }
+                                if (Object.keys(cometdSubscriptions).length === 0) {
+                                    stopCometdLoop(true);
+                                }
+                                sendResponse(event.origin, requestId, true, 200, { channel: unsubChannel }, null);
+                                return;
+                            }
+                            if (action === 'COMETD_DISCONNECT') {
+                                cometdSubscriptions = {};
+                                stopCometdLoop(true);
+                                sendResponse(event.origin, requestId, true, 200, { disconnected: true }, null);
+                                return;
+                            }
+                            if (action === 'BROADCAST_ACTIVE_RECORD') {
+                                var recPayload = msg.payload || {};
+                                var recId = typeof recPayload.recordId === 'string' ? recPayload.recordId.trim() : '';
+                                if (!recId) {
+                                    sendResponse(event.origin, requestId, false, 400, null, 'Missing recordId.');
+                                    return;
+                                }
+                                var syncMsg = {
+                                    recordId: recId,
+                                    objectApiName:
+                                        typeof recPayload.objectApiName === 'string' ? recPayload.objectApiName : '',
+                                    sourceInstanceId:
+                                        typeof recPayload.sourceInstanceId === 'string'
+                                            ? recPayload.sourceInstanceId
+                                            : '',
+                                    orgId: ORG_INFO.orgId || '',
+                                    ts: Date.now()
+                                };
+                                try {
+                                    if (typeof window.localStorage !== 'undefined') {
+                                        window.localStorage.setItem(LIVE_RECORD_STORAGE_KEY, JSON.stringify(syncMsg));
+                                    }
+                                } catch (storageErr) {
+                                    // Ignore restricted iframe localStorage errors
+                                }
+                                if (liveRecordChannel) {
+                                    try {
+                                        liveRecordChannel.postMessage(syncMsg);
+                                    } catch (bcErr) {
+                                        // Ignore BroadcastChannel postMessage errors
+                                    }
+                                }
+                                sendResponse(event.origin, requestId, true, 200, { ok: true }, null);
+                                return;
+                            }
+                            if (action === 'GET_LATEST_ACTIVE_RECORD') {
+                                var latest = null;
+                                try {
+                                    if (typeof window.localStorage !== 'undefined') {
+                                        var rawLatest = window.localStorage.getItem(LIVE_RECORD_STORAGE_KEY);
+                                        if (rawLatest) {
+                                            latest = JSON.parse(rawLatest);
+                                        }
+                                    }
+                                } catch (readErr) {
+                                    latest = null;
+                                }
+                                sendResponse(event.origin, requestId, true, 200, latest, null);
+                                return;
+                            }
+                            sendResponse(
+                                event.origin,
+                                requestId,
+                                false,
+                                400,
+                                null,
+                                'Unsupported bridge action: ' + action
+                            );
+                        } catch (err) {
+                            sendResponse(
+                                event.origin,
+                                requestId,
+                                false,
+                                500,
+                                null,
+                                err && err.message ? err.message : String(err)
+                            );
+                        }
+                    });
+
+                    window.addEventListener('beforeunload', function () {
+                        cometdSubscriptions = {};
+                        stopCometdLoop(true);
+                        if (liveRecordChannel) {
+                            try {
+                                liveRecordChannel.close();
+                            } catch (e) {
+                                // Ignore close error
+                            }
+                        }
+                    });
+
+                    // Announce readiness with the same version and org environment used for requests.
+                    if (window.parent && window.parent !== window) {
+                        orgContextReady.then(function () {
+                            window.parent.postMessage(
+                                {
+                                    source: 'ORGCOCKPIT_BRIDGE',
+                                    bridgeId: BRIDGE_ID,
+                                    type: 'BRIDGE_READY',
+                                    data: ORG_INFO
+                                },
+                                '*'
+                            );
+                        });
+                    }
+                })();
+            </script>
+        </body>
+    </html>
+</apex:page>
